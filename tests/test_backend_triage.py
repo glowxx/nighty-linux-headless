@@ -3,8 +3,10 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -96,8 +98,14 @@ class BackendBackoffTests(unittest.TestCase):
         self.assertEqual(self.backoff_for(4), 24)
 
     def test_backoff_is_capped(self) -> None:
+        self.assertEqual(self.backoff_for(7), 192)
+        self.assertEqual(self.backoff_for(8), 300)
         self.assertEqual(self.backoff_for(20), 300)
         self.assertEqual(self.backoff_for(64), 300)
+
+    def test_backoff_respects_a_lower_custom_cap(self) -> None:
+        self.assertEqual(self.backoff_for(8, cap=45), 45)
+        self.assertEqual(self.backoff_for(200, cap=300), 300)
 
     def test_backoff_never_goes_negative_on_a_long_outage(self) -> None:
         for failures in (62, 63, 64, 65, 200, 4096):
@@ -105,10 +113,67 @@ class BackendBackoffTests(unittest.TestCase):
             self.assertGreater(delay, 0, f"{failures} consecutive failures produced {delay}")
             self.assertLessEqual(delay, 300)
 
+    def test_bounded_sleep_returns_immediately_when_stop_flag_is_set(self) -> None:
+        script = (
+            '. "' + BACKOFF_SH.as_posix() + '"' + chr(10)
+            + '_nighty_stop=1' + chr(10)
+            + 'nighty_sleep_bounded 300 _nighty_stop' + chr(10)
+        )
+        started = time.monotonic()
+        result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=5)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(elapsed, 2, "a stop request must not wait out a 300s backoff")
+
+    def test_bounded_sleep_completes_a_short_delay(self) -> None:
+        script = (
+            '. "' + BACKOFF_SH.as_posix() + '"' + chr(10)
+            + '_nighty_stop=0' + chr(10)
+            + 'nighty_sleep_bounded 1 _nighty_stop' + chr(10)
+        )
+        started = time.monotonic()
+        result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=5)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreaterEqual(elapsed, 0.9)
+        self.assertLess(elapsed, 2.5)
+
+    def test_active_300s_backoff_is_interrupted_by_sigterm(self) -> None:
+        script = (
+            '. "' + BACKOFF_SH.as_posix() + '"' + chr(10)
+            + '_stop=0' + chr(10)
+            + "trap '_stop=1; kill -TERM \"${_nighty_sleep_pid:-}\" 2>/dev/null || true' TERM" + chr(10)
+            + 'nighty_sleep_bounded 300 _stop' + chr(10)
+            + 'printf "returned stop=%s remaining_sleep_pid=%s\\n" "$_stop" "${_nighty_sleep_pid:-}"' + chr(10)
+        )
+        proc = subprocess.Popen(
+            [BASH, "-c", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        started = time.monotonic()
+        time.sleep(0.35)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+            self.fail(f"active 300s backoff was not interrupted: out={out!r} err={err!r}")
+        elapsed = time.monotonic() - started
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertLess(elapsed, 2.0, "SIGTERM must interrupt an in-progress 300s backoff")
+        self.assertIn("returned stop=1", out)
+        self.assertTrue(out.strip().endswith("remaining_sleep_pid="), out)
+
     def test_run_sh_wires_the_backoff_and_triage(self) -> None:
         text = RUN_SH.read_text(encoding="utf-8")
         self.assertIn("BACKEND_FAST_FAIL_SECONDS", text)
         self.assertIn("nighty_relaunch_delay", text)
+        self.assertIn("nighty_sleep_bounded", text)
+        self.assertNotIn('sleep "$relaunch_delay"', text)
         self.assertIn('preflight.py" triage', text)
         self.assertNotIn("relaunching in 3s (persistence)", text)
 
