@@ -297,13 +297,33 @@ def _stub_call(method, args=(), api=0, timeout=8):
     """Invoke a Nighty MainApi method through the loopback stub control server.
     Returns the parsed JSON reply, or None on any failure."""
     port = env("NIGHTY_STUB_PORT") or env("STUB_PORT", "8765")
-    body = json.dumps({"api": api, "method": method, "args": list(args)}).encode()
+    try:
+        timeout = float(os.environ.get("ENFORCE_STUB_TIMEOUT", str(timeout)))
+    except Exception:
+        timeout = 8.0
+    if not (timeout > 0) or timeout == float("inf"):
+        timeout = 8.0
+    # Tell the stub to stop waiting before our socket timeout so it can answer
+    # {"running": true} instead of us closing the connection mid-call.
+    stub_wait = max(0.01, min(timeout - 0.1, timeout * 0.8))
+    body = json.dumps({"api": api, "method": method, "args": list(args),
+                       "timeout": stub_wait}).encode()
     req = urllib.request.Request(
         "http://127.0.0.1:%s/api/call" % port, data=body,
         headers={"Content-Type": "application/json"})
     try:
+        try:
+            max_bytes = int(os.environ.get("ENFORCE_STUB_MAX_BYTES", str(1024 * 1024)))
+        except Exception:
+            max_bytes = 1024 * 1024
+        if max_bytes < 1:
+            max_bytes = 1024 * 1024
+        max_bytes = min(max_bytes, 64 * 1024 * 1024)
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
+            raw = r.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                return None
+            return json.loads(raw.decode("utf-8", "replace"))
     except Exception:
         return None
 

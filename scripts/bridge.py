@@ -16,6 +16,7 @@ All hosts/ports/credentials come from the environment (see .env.example).
 Nothing is hardcoded; no secrets live in this file.
 """
 import os, json, ssl, time, base64, select, socket, urllib.request, urllib.error, urllib.parse
+import sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
@@ -24,12 +25,50 @@ except Exception:
     def find_appdata():
         return None
 
+
+def _env_float(name, default, minimum=0.01):
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except Exception:
+        value = default
+    return value if value >= minimum else default
+
+
+def _env_int(name, default, minimum=1):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except Exception:
+        value = default
+    return value if value >= minimum else default
+
+
 STUB_PORT = int(os.environ.get("STUB_PORT", "8765"))
 WEBUI_HOST = os.environ.get("WEBUI_HOST", "127.0.0.1")
 WEBUI_PORT = int(os.environ.get("WEBUI_PORT", "8090"))
 HOST = os.environ.get("BRIDGE_HOST", "0.0.0.0")
 PORT = int(os.environ.get("BRIDGE_PORT", "8088"))
 START_TIME = time.time()
+
+# Timeout contract: the stub stops waiting and answers {"running": true} before
+# any bridge client timeout fires, so a busy main thread never turns into a
+# dropped/reset connection. Per-request stub waits are clamped to STUB_RPC_WAIT.
+STUB_RPC_WAIT = _env_float("NIGHTY_STUB_RPC_WAIT", 25.0)
+STUB_GET_TIMEOUT = _env_float("BRIDGE_STUB_GET_TIMEOUT", 10.0)
+STUB_CALL_TIMEOUT = max(_env_float("BRIDGE_STUB_CALL_TIMEOUT", STUB_RPC_WAIT + 5.0), STUB_RPC_WAIT + 1.0)
+RPC_PROXY_TIMEOUT = max(_env_float("BRIDGE_RPC_TIMEOUT", STUB_RPC_WAIT + 5.0), STUB_RPC_WAIT + 1.0)
+PROXY_TIMEOUT = _env_float("BRIDGE_PROXY_TIMEOUT", 40.0)
+WS_CONNECT_TIMEOUT = _env_float("BRIDGE_WS_CONNECT_TIMEOUT", 10.0)
+WS_IDLE_TIMEOUT = _env_float("BRIDGE_WS_IDLE_TIMEOUT", 90.0)
+DISCORD_TIMEOUT = _env_float("BRIDGE_DISCORD_TIMEOUT", 20.0)
+REQUEST_TIMEOUT = _env_float("BRIDGE_REQUEST_TIMEOUT", max(30.0, PROXY_TIMEOUT + 5.0))
+# A /state follower waits for the single-flight owner, but never forever: a
+# stalled owner must not hang every reader behind it.
+STATE_FOLLOWER_WAIT = _env_float("BRIDGE_STATE_FOLLOWER_WAIT", max(1.0, 2 * STUB_GET_TIMEOUT + 1.0))
+STUB_MAX_BYTES = _env_int("BRIDGE_STUB_MAX_BYTES", 2 * 1024 * 1024)
+RPC_MAX_BYTES = _env_int("BRIDGE_RPC_MAX_BYTES", 4 * 1024 * 1024)
+PROXY_MAX_BYTES = _env_int("BRIDGE_PROXY_MAX_BYTES", 64 * 1024 * 1024)
+BRIDGE_MAX_REQUEST_BYTES = _env_int("BRIDGE_MAX_REQUEST_BYTES", 8 * 1024 * 1024, 1024)
+BRIDGE_MAX_CONCURRENT = _env_int("BRIDGE_MAX_CONCURRENT", 64)
 
 STUB = "http://127.0.0.1:%d" % STUB_PORT
 WEBPANEL = "http://%s:%d" % (WEBUI_HOST, WEBUI_PORT)
@@ -39,47 +78,121 @@ _ctx = ssl.create_default_context(); _ctx.check_hostname = False; _ctx.verify_mo
 
 
 _web_up_cache = {"t": 0.0, "v": False}
+_web_up_lock = threading.Lock()
+_log_lock = threading.Lock()
+_log_state = {}
+
+
+def _stderr(msg):
+    try:
+        sys.stderr.write(msg + "\n"); sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _log_rl(key, msg, interval=30.0):
+    """Emit a repeated operational error at most once per interval."""
+    now = time.monotonic()
+    with _log_lock:
+        st = _log_state.get(key)
+        if st is None:
+            _log_state[key] = [now, 0]
+            emit = True; suppressed = 0
+        elif now - st[0] >= interval:
+            suppressed = st[1]; st[0] = now; st[1] = 0
+            emit = True
+        else:
+            st[1] += 1
+            emit = False; suppressed = 0
+    if emit:
+        _stderr(msg + (" (suppressed %d)" % suppressed if suppressed else ""))
+
+
+def _read_limited(resp, limit):
+    data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("upstream response exceeds %d bytes" % limit)
+    return data
+
+
+def _is_timeout(exc):
+    return isinstance(exc, (socket.timeout, TimeoutError)) or "timed out" in str(exc).lower()
 
 
 def web_up():
     # Cache the probe for ~1s so we don't open a fresh TCP connection on every
     # asset/poll request (adds latency that hurts socket.io responsiveness).
+    # Serialize the refresh so simultaneous callers share one probe instead of
+    # stampeding the backend.
     now = time.time()
     if now - _web_up_cache["t"] < 1.0:
         return _web_up_cache["v"]
-    s = socket.socket(); s.settimeout(0.4)
-    try:
-        s.connect((WEBUI_HOST, WEBUI_PORT)); ok = True
-    except Exception:
-        ok = False
-    finally:
-        try: s.close()
-        except Exception: pass
-    _web_up_cache["v"] = ok; _web_up_cache["t"] = now
-    return ok
+    with _web_up_lock:
+        now = time.time()
+        if now - _web_up_cache["t"] < 1.0:
+            return _web_up_cache["v"]
+        s = socket.socket(); s.settimeout(0.4)
+        try:
+            s.connect((WEBUI_HOST, WEBUI_PORT)); ok = True
+        except Exception:
+            ok = False
+        finally:
+            try: s.close()
+            except Exception: pass
+        _web_up_cache["v"] = ok; _web_up_cache["t"] = now
+        return ok
 
 
 def stub_get(path):
-    with urllib.request.urlopen(STUB + path, timeout=10) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    with urllib.request.urlopen(STUB + path, timeout=STUB_GET_TIMEOUT) as r:
+        raw = _read_limited(r, STUB_MAX_BYTES)
+    return json.loads(raw.decode("utf-8", "replace"))
 
 
 def stub_call(api_idx, method, args=None, **opts):
     """POST a method call to the stub control server and return its JSON."""
     payload = {"api": api_idx, "method": method, "args": args or []}
+    opts = dict(opts)
+    try:
+        requested = float(opts.get("timeout", STUB_RPC_WAIT))
+    except Exception:
+        requested = STUB_RPC_WAIT
+    opts["timeout"] = max(0.1, min(requested, STUB_RPC_WAIT))
     payload.update(opts)
     req = urllib.request.Request(STUB + "/api/call", data=json.dumps(payload).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
+        with urllib.request.urlopen(req, timeout=STUB_CALL_TIMEOUT) as r:
+            raw = _read_limited(r, STUB_MAX_BYTES)
+            return json.loads(raw.decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         try:
-            return json.loads(e.read().decode("utf-8", "replace"))
+            raw = _read_limited(e, STUB_MAX_BYTES)
+            return json.loads(raw.decode("utf-8", "replace"))
         except Exception:
             return {"ok": False, "error": "http %d" % e.code}
+        finally:
+            try: e.close()
+            except Exception: pass
     except Exception as e:
         return {"ok": False, "error": repr(e)}
+
+
+def _rpc_request_body(body):
+    """Clamp a sync RPC wait to the stub contract, preserving its JSON payload."""
+    try:
+        parsed = json.loads(body or b"{}")
+    except Exception:
+        return body
+    if not isinstance(parsed, dict):
+        return body
+    try:
+        raw = parsed.get("timeout")
+        requested = float(raw) if raw is not None else STUB_RPC_WAIT
+    except Exception:
+        requested = STUB_RPC_WAIT
+    parsed["timeout"] = max(0.1, min(requested, STUB_RPC_WAIT))
+    return json.dumps(parsed).encode("utf-8", "replace")
 
 
 # Privileged gateway intents live in the Discord application's "flags" bitfield.
@@ -109,7 +222,7 @@ def _discord_bot_get(token, path):
         "Authorization": "Bot " + token,
         "User-Agent": "DiscordBot (https://github.com/nighty-linux-headless 1.0)"})
     try:
-        with urllib.request.urlopen(req, timeout=20, context=_ctx) as r:
+        with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT, context=_ctx) as r:
             return r.status, json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         try:
@@ -229,7 +342,7 @@ def _discord_account_get(token, path):
         "Authorization": token,
         "User-Agent": "Mozilla/5.0"})
     try:
-        with urllib.request.urlopen(req, timeout=20, context=_ctx) as r:
+        with urllib.request.urlopen(req, timeout=DISCORD_TIMEOUT, context=_ctx) as r:
             return r.status, json.loads(r.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         try:
@@ -831,7 +944,46 @@ def panel_blocked():
     return not bot_link_status()["connected"]
 
 
+_state_sf_lock = threading.Lock()
+_state_sf_slot = [None]
+
+
 def get_state():
+    """Coalesce simultaneous /state reads into one stub snapshot.
+
+    This is a single-flight only: once the in-flight read finishes, the next
+    request computes a fresh state (no persistent cache, no changed freshness).
+    """
+    with _state_sf_lock:
+        shared = _state_sf_slot[0]
+        owner = shared is None
+        if owner:
+            shared = {"event": threading.Event(), "result": None, "exc": None}
+            _state_sf_slot[0] = shared
+    if not owner:
+        # Bound the follower wait. If the owner is unexpectedly stuck, fall
+        # back to an independent read instead of blocking every /state call.
+        # This is still not a cache: each request gets a fresh computation.
+        if shared["event"].wait(timeout=STATE_FOLLOWER_WAIT):
+            if shared["exc"] is not None:
+                raise shared["exc"]
+            return shared["result"]
+        return _compute_state()
+    try:
+        result = _compute_state()
+        shared["result"] = result
+        return result
+    except BaseException as e:
+        shared["exc"] = e
+        raise
+    finally:
+        with _state_sf_lock:
+            if _state_sf_slot[0] is shared:
+                _state_sf_slot[0] = None
+        shared["event"].set()
+
+
+def _compute_state():
     ev = stub_get("/bridge/events?since=0")
     methods = stub_get("/api/methods")
     apis = methods.get("apis", [])
@@ -841,13 +993,18 @@ def get_state():
     app_id = saved_app_id()
     # The popup ("Create app") window can leave a stale discord.com URL in
     # current_url; track the MAIN window's own last URL so we read Nighty's real
-    # screen, not a leftover from a side window.
-    master_url = ""
-    for e in ev.get("events", []):
-        if e.get("uid") == "master" and e.get("url"):
-            master_url = e["url"]
+    # screen, not a leftover from a side window. The stub reports the master
+    # URL independently of the bounded event history, so ring truncation cannot
+    # forget which screen the panel is on; fall back to the event scan only
+    # for older stub responses.
+    master_url = ev.get("master_url") or ""
+    if not master_url:
+        for e in ev.get("events", []):
+            if e.get("uid") == "master" and e.get("url"):
+                master_url = e["url"]
     if not master_url:
         master_url = cur
+    cur = master_url
     login_markers = ("loading.html", "discord_login.html", "auth.html")
     # Post-provision verification window. /provision no longer blocks on the boot
     # (that dropped on the LAN and showed a false "Bridge not reachable"); it arms
@@ -1149,17 +1306,22 @@ def build_ui():
 
 
 class H(BaseHTTPRequestHandler):
+    timeout = REQUEST_TIMEOUT
+
     def log_message(self, *a):
         pass
 
     def _send(self, body, ctype="text/html; charset=utf-8", code=200):
         if isinstance(body, str):
             body = body.encode("utf-8", "replace")
-        self.send_response(code); self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        try: self.wfile.write(body)
-        except Exception: pass
+        try:
+            self.send_response(code); self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception as e:
+            self.close_connection = True
+            _log_rl("client-write", "bridge client disconnected (%s)" % type(e).__name__)
 
     def _proxy(self, method, body=None):
         url = WEBPANEL + self.path
@@ -1168,23 +1330,44 @@ class H(BaseHTTPRequestHandler):
         hdrs["Accept-Encoding"] = "identity"
         req = urllib.request.Request(url, data=(body if method == "POST" else None), method=method, headers=hdrs)
         try:
-            r = urllib.request.urlopen(req, timeout=40)
-            data = r.read(); status = r.status; rh = r.headers
+            resp = urllib.request.urlopen(req, timeout=PROXY_TIMEOUT)
         except urllib.error.HTTPError as e:
-            data = e.read(); status = e.code; rh = e.headers
+            try:
+                data = _read_limited(e, PROXY_MAX_BYTES)
+                status = e.code; rh = e.headers
+            except Exception as err:
+                _log_rl("proxy-error", "panel proxy error: %r" % (err,))
+                return self._send("panel proxy error: %r" % (err,), code=502)
+            finally:
+                try: e.close()
+                except Exception: pass
         except Exception as e:
+            _log_rl("proxy-error", "panel proxy error: %r" % (e,))
             return self._send("panel proxy error: %r" % (e,), code=502)
-        self.send_response(status)
-        self.send_header("Content-Type", rh.get("Content-Type", "application/octet-stream"))
-        for c in (rh.get_all("Set-Cookie") or []):
-            self.send_header("Set-Cookie", c)
-        loc = rh.get("Location")
-        if loc:
-            self.send_header("Location", loc)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(data))); self.end_headers()
-        try: self.wfile.write(data)
-        except Exception: pass
+        else:
+            try:
+                data = _read_limited(resp, PROXY_MAX_BYTES)
+                status = resp.status; rh = resp.headers
+            except Exception as e:
+                _log_rl("proxy-error", "panel proxy error: %r" % (e,))
+                return self._send("panel proxy error: %r" % (e,), code=502)
+            finally:
+                try: resp.close()
+                except Exception: pass
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", rh.get("Content-Type", "application/octet-stream"))
+            for c in (rh.get_all("Set-Cookie") or []):
+                self.send_header("Set-Cookie", c)
+            loc = rh.get("Location")
+            if loc:
+                self.send_header("Location", loc)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data))); self.end_headers()
+            self.wfile.write(data)
+        except Exception as e:
+            self.close_connection = True
+            _log_rl("client-write", "bridge client disconnected (%s)" % type(e).__name__)
 
     def _proxy_ws(self):
         """Low-latency, full-duplex tunnel for the native UI's socket.io WebSocket.
@@ -1197,8 +1380,9 @@ class H(BaseHTTPRequestHandler):
         handshake enough that socket.io kept dropping and reconnecting (the
         "Disconnected — Reconnecting…" loop in the Web UI)."""
         try:
-            up = socket.create_connection((WEBUI_HOST, WEBUI_PORT), timeout=10)
+            up = socket.create_connection((WEBUI_HOST, WEBUI_PORT), timeout=WS_CONNECT_TIMEOUT)
         except Exception as e:
+            _log_rl("ws-connect", "ws upstream error: %r" % (e,))
             return self._send("ws upstream error: %r" % (e,), code=502)
         client = self.connection
         self.close_connection = True
@@ -1227,7 +1411,7 @@ class H(BaseHTTPRequestHandler):
             while True:
                 # 90s idle ceiling: engine.io pings every 25s, so a fully silent
                 # connection for 90s is dead — anything live keeps flowing.
-                r, _, x = select.select(socks, [], socks, 90)
+                r, _, x = select.select(socks, [], socks, WS_IDLE_TIMEOUT)
                 if x or not r:
                     break
                 stop = False
@@ -1304,7 +1488,23 @@ class H(BaseHTTPRequestHandler):
                                                   "ready": bool(web_up())}), "application/json")
             if self.path.startswith("/events"):
                 q = urllib.parse.urlparse(self.path).query
-                return self._send(urllib.request.urlopen(STUB + "/bridge/events?" + q, timeout=10).read(), "application/json")
+                try:
+                    with urllib.request.urlopen(STUB + "/bridge/events?" + q, timeout=STUB_GET_TIMEOUT) as r:
+                        data = _read_limited(r, STUB_MAX_BYTES)
+                except urllib.error.HTTPError as e:
+                    try:
+                        data = _read_limited(e, STUB_MAX_BYTES)
+                    except Exception:
+                        data = json.dumps({"ok": False, "error": "events http %d" % e.code}).encode()
+                    finally:
+                        try: e.close()
+                        except Exception: pass
+                    return self._send(data, "application/json", e.code)
+                except Exception as e:
+                    _log_rl("events-error", "events upstream error: %r" % (e,))
+                    return self._send(json.dumps({"ok": False, "error": repr(e)}), "application/json",
+                                      504 if _is_timeout(e) else 502)
+                return self._send(data, "application/json")
             # Any other path while the panel is not up yet (e.g. an asset request)
             # — show the loading screen, never a bare 404/white page.
             return self._send(loading_page())
@@ -1314,6 +1514,13 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             ln = int(self.headers.get("Content-Length", 0) or 0)
+            if ln < 0:
+                return self._send(json.dumps({"ok": False, "error": "bad content length"}),
+                                  "application/json", code=400)
+            if ln > BRIDGE_MAX_REQUEST_BYTES:
+                self.close_connection = True
+                return self._send(json.dumps({"ok": False, "error": "request body too large"}),
+                                  "application/json", code=413)
             body = self.rfile.read(ln) if ln else b""
             # Onboarding / control endpoints (/rpc, /provision, /recheck_auth,
             # /check_*) drive the loopback-only stub control server and the on-disk
@@ -1370,24 +1577,33 @@ class H(BaseHTTPRequestHandler):
                 # verify/authorize window still serves the wizard, not the panel.
                 return self._send(json.dumps(res), "application/json")
             if self.path.startswith("/rpc"):
-                req = urllib.request.Request(STUB + "/api/call", data=body,
+                req = urllib.request.Request(STUB + "/api/call", data=_rpc_request_body(body),
                                              headers={"Content-Type": "application/json"}, method="POST")
                 try:
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        return self._send(r.read(), "application/json")
+                    with urllib.request.urlopen(req, timeout=RPC_PROXY_TIMEOUT) as r:
+                        data = _read_limited(r, RPC_MAX_BYTES)
+                        return self._send(data, "application/json")
                 except urllib.error.HTTPError as e:
                     # The stub returns a JSON body with the *real* error and
                     # traceback on 4xx/5xx — log it (so it lands in the bridge
                     # log) and forward it verbatim instead of masking it behind
-                    # a generic "HTTPError 500".
-                    err_body = e.read()
+                    # a generic "HTTPError 500". Identical repeated errors are
+                    # rate-limited so a failing loop cannot flood the log.
                     try:
-                        import sys
-                        sys.stderr.write("[rpc-error] %s\n" % err_body.decode("utf-8", "replace"))
-                        sys.stderr.flush()
+                        err_body = _read_limited(e, RPC_MAX_BYTES)
                     except Exception:
-                        pass
+                        err_body = json.dumps({"ok": False, "error": "http %d" % e.code}).encode()
+                    finally:
+                        try: e.close()
+                        except Exception: pass
+                    text = err_body.decode("utf-8", "replace")
+                    _log_rl("rpc-error-%d" % e.code, "[rpc-error] %s" % text[:4000])
                     return self._send(err_body, "application/json", e.code)
+                except Exception as e:
+                    _log_rl("rpc-timeout" if _is_timeout(e) else "rpc-transport",
+                            "rpc upstream error: %r" % (e,))
+                    return self._send(json.dumps({"ok": False, "error": repr(e)}), "application/json",
+                                      504 if _is_timeout(e) else 502)
             if web_up() and not panel_blocked():
                 return self._proxy("POST", body)
             return self._send("not found", code=404)
@@ -1395,6 +1611,48 @@ class H(BaseHTTPRequestHandler):
             return self._send(json.dumps({"ok": False, "error": repr(e)}), "application/json", 500)
 
 
+class _BoundedBridgeServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a hard in-flight request cap and quiet errors."""
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(max(1, BRIDGE_MAX_CONCURRENT))
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            _log_rl("bridge-overload", "bridge overload: rejecting connection")
+            payload = b'{"ok":false,"busy":true,"overloaded":true,"error":"bridge overloaded"}'
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: " + str(len(payload)).encode() + b"\r\nConnection: close\r\n\r\n" + payload)
+            except Exception:
+                pass
+            try: self.shutdown_request(request)
+            except Exception: pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            try: self._slots.release()
+            except Exception: pass
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            try: self._slots.release()
+            except Exception: pass
+
+    def handle_error(self, request, client_address):
+        et = sys.exc_info()[0]
+        _log_rl("bridge-client-error", "bridge connection error: %s" % getattr(et, "__name__", repr(et)))
+
+
+def make_server(host=None, port=None):
+    return _BoundedBridgeServer((HOST if host is None else host, PORT if port is None else port), H)
+
+
 if __name__ == "__main__":
     print("bridge on %s:%d  ->  Web UI %s  /  stub %s" % (HOST, PORT, WEBPANEL, STUB), flush=True)
-    ThreadingHTTPServer((HOST, PORT), H).serve_forever()
+    make_server().serve_forever()

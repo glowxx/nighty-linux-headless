@@ -61,19 +61,72 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("NIGHTY_STUB", "Night
 # The stub `webview` module. Port and log path are read from the environment at
 # runtime (inside wine), so nothing is hardcoded.
 STUB_INIT = r'''
-import sys, os, threading, time, traceback, queue
-_taskq = queue.Queue()
+import sys, os, threading, time, traceback, queue, json
+
+def _env_int(name, default, minimum=1, maximum=None):
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except Exception:
+        value = default
+    if minimum is not None and value < minimum:
+        value = minimum
+    if maximum is not None and value > maximum:
+        value = maximum
+    return value
+
+def _env_float(name, default, minimum=0.01):
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except Exception:
+        value = default
+    return value if value >= minimum else default
+
+_EVENTS_MAX = _env_int("NIGHTY_STUB_EVENTS_MAX", 500, 1)
+_EVENTS_MAX_BYTES = _env_int("NIGHTY_STUB_EVENTS_MAX_BYTES", 1024 * 1024, 64)
+_EVENT_STR_MAX = _env_int("NIGHTY_STUB_EVENT_STR_MAX", 65536, 32)
+_RPC_WAIT = _env_float("NIGHTY_STUB_RPC_WAIT", 25.0)
+_REQUEST_TIMEOUT = _env_float("NIGHTY_STUB_REQUEST_TIMEOUT", _RPC_WAIT + 5.0)
+_MAX_REQUEST_BYTES = _env_int("NIGHTY_STUB_MAX_REQUEST_BYTES", 4 * 1024 * 1024, 1024)
+_LOG_REPEAT = _env_float("NIGHTY_STUB_LOG_REPEAT", 30.0)
+_TASKQ_MAX = _env_int("NIGHTY_STUB_QUEUE_MAX", 128, 1)
+_TASKQ_ASYNC_LIMIT = max(0, _TASKQ_MAX - max(1, _TASKQ_MAX // 8)) if _TASKQ_MAX > 1 else 0
+_CTL_MAX_CONCURRENT = _env_int("NIGHTY_STUB_MAX_CONCURRENT", 16, 1)
+_CTL_SLOTS = threading.BoundedSemaphore(_CTL_MAX_CONCURRENT)
+_taskq = queue.Queue(maxsize=_TASKQ_MAX)
+_taskq_async_lock = threading.Lock()
 _PORT = int(os.environ.get("NIGHTY_STUB_PORT", "8765"))
 _LOG = os.environ.get("NIGHTY_STUB_LOG", "")
 def _log(*a):
     msg = "[STUBWV] " + " ".join(str(x) for x in a)
-    try: print(msg, flush=True)
+    try: sys.stdout.write(msg + "\n"); sys.stdout.flush()
     except Exception: pass
     if _LOG:
         try:
             with open(_LOG, "a", encoding="utf-8", errors="replace") as f:
                 f.write(msg + "\n")
         except Exception: pass
+
+_log_rl_lock = threading.Lock()
+_log_rl_state = {}
+def _log_rl(key, *a, **kw):
+    interval = kw.get("interval", _LOG_REPEAT)
+    now = time.monotonic()
+    with _log_rl_lock:
+        st = _log_rl_state.get(key)
+        if st is None:
+            _log_rl_state[key] = [now, 0]
+            emit = True; suppressed = 0
+        elif now - st[0] >= interval:
+            suppressed = st[1]; st[0] = now; st[1] = 0
+            emit = True
+        else:
+            st[1] += 1
+            emit = False; suppressed = 0
+    if emit:
+        if suppressed:
+            _log(*a, "(suppressed %d)" % suppressed)
+        else:
+            _log(*a)
 
 class WebViewException(Exception): pass
 class JavascriptException(Exception): pass
@@ -84,9 +137,56 @@ settings = {'ALLOW_DOWNLOADS': False,'ALLOW_FILE_URLS': True,'OPEN_EXTERNAL_LINK
 _JS_API = []
 _events = []
 _evlock = threading.Lock()
+_ev_next_seq = 0
+_ev_bytes = 0
+
+def _event_size(ev):
+    try:
+        return len(json.dumps(ev, default=lambda o: repr(o)).encode("utf-8", "replace"))
+    except Exception:
+        return len(str(ev).encode("utf-8", "replace"))
+
+def _trim_event(ev):
+    changed = False
+    for k, v in list(ev.items()):
+        if isinstance(v, str) and len(v) > _EVENT_STR_MAX:
+            ev[k] = v[:_EVENT_STR_MAX] + "...[truncated]"
+            changed = True
+    if changed:
+        ev["_truncated"] = True
+    return ev
+
 def _emit(_t, **kw):
+    global _ev_next_seq, _ev_bytes
     with _evlock:
-        kw['type'] = _t; kw['seq'] = len(_events); _events.append(kw)
+        kw['type'] = _t
+        kw = _trim_event(kw)
+        # Size with the seq field included, but only advance the counter once
+        # the event is actually stored. A rejected (over-budget) event must not
+        # consume a seq or make latest_seq point at a phantom entry.
+        kw['seq'] = _ev_next_seq
+        size = _event_size(kw)
+        if size > _EVENTS_MAX_BYTES:
+            # A single oversized event must not empty and then exceed the ring.
+            budget = max(0, _EVENTS_MAX_BYTES - 256)
+            for k, v in list(kw.items()):
+                if isinstance(v, str) and len(v) > 128:
+                    piece = v[:max(0, budget // 2)]
+                    kw[k] = piece + "...[truncated]"
+                    kw["_truncated"] = True
+                    budget = max(0, budget - len(kw[k]))
+            size = _event_size(kw)
+        if size > _EVENTS_MAX_BYTES:
+            _log_rl("event-drop", "CTL event dropped (exceeds byte budget)")
+            return
+        _ev_next_seq += 1
+        _events.append(kw)
+        _ev_bytes += size
+        while _events and (len(_events) > _EVENTS_MAX or _ev_bytes > _EVENTS_MAX_BYTES):
+            old = _events.pop(0)
+            _ev_bytes -= _event_size(old)
+            if _ev_bytes < 0:
+                _ev_bytes = 0
 
 class _Event:
     def __init__(self, name): self._name=name; self._handlers=[]
@@ -121,7 +221,7 @@ class Window:
     def evaluate_js(self, script, callback=None,*a,**k):
         try:
             s=str(script); ss=s if len(s)<160 else s[:160]+"...(%d)"%len(s)
-            _log("evaluate_js:", ss.replace(chr(10)," "))
+            _log_rl("evaluate_js:" + ss[:120], "evaluate_js:", ss.replace(chr(10)," "))
             _emit('evaluate_js', uid=self.uid, script=s)
         except Exception: pass
         if callback:
@@ -129,10 +229,10 @@ class Window:
             except Exception: pass
         return None
     def run_js(self, script,*a,**k): return self.evaluate_js(script)
-    def load_url(self, url): _log("load_url:", url); self.real_url=url; _emit('load_url', uid=self.uid, url=url)
-    def load_html(self, content, base_uri=''): _log("load_html len=%d" % len(content)); _emit('load_html', uid=self.uid, html=content)
+    def load_url(self, url): _log_rl("load_url:" + str(url)[:160], "load_url:", url); self.real_url=url; _emit('load_url', uid=self.uid, url=url)
+    def load_html(self, content, base_uri=''): _log_rl("load_html:%d" % len(content), "load_html len=%d" % len(content)); _emit('load_html', uid=self.uid, html=content)
     def get_current_url(self): return self.real_url
-    def get_elements(self, selector): _log("get_elements", selector); return []
+    def get_elements(self, selector): _log_rl("get_elements:" + str(selector)[:120], "get_elements", selector); return []
     def set_title(self, t): self.title=t
     def show(self): self.shown=True; _log("show")
     def hide(self): _log("hide")
@@ -154,7 +254,6 @@ _ctl_started = [False]
 def _start_ctl():
     if _ctl_started[0]: return
     _ctl_started[0] = True
-    import json
     try:
         from http.server import BaseHTTPRequestHandler, HTTPServer
         try:
@@ -164,12 +263,47 @@ def _start_ctl():
             class _SRV(ThreadingMixIn, HTTPServer): daemon_threads = True
     except Exception as e:
         _log("ctl import fail", repr(e)); return
+    _BoundedSrv = _SRV
+    if isinstance(_SRV, type):
+        class _BoundedSrv(_SRV):
+            daemon_threads = True
+            def process_request(self, request, client_address):
+                if not _CTL_SLOTS.acquire(blocking=False):
+                    _log_rl("ctl-overload", "CTL overload: rejecting connection")
+                    payload = b'{"ok":false,"busy":true,"overloaded":true,"error":"stub overloaded"}'
+                    try:
+                        request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: " + str(len(payload)).encode() + b"\r\nConnection: close\r\n\r\n" + payload)
+                    except Exception:
+                        pass
+                    try: self.shutdown_request(request)
+                    except Exception: pass
+                    return
+                try:
+                    super().process_request(request, client_address)
+                except Exception:
+                    try: _CTL_SLOTS.release()
+                    except Exception: pass
+                    raise
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    try: _CTL_SLOTS.release()
+                    except Exception: pass
+            def handle_error(self, request, client_address):
+                et = sys.exc_info()[0]
+                _log_rl("ctl-client-error", "CTL connection error:", getattr(et, "__name__", repr(et)))
     class H(BaseHTTPRequestHandler):
+        timeout = _REQUEST_TIMEOUT
         def log_message(self,*a): pass
         def _send(self, obj, code=200):
             b=json.dumps(obj, default=lambda o: repr(o)).encode("utf-8","replace")
-            self.send_response(code); self.send_header("Content-Type","application/json")
-            self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+            try:
+                self.send_response(code); self.send_header("Content-Type","application/json")
+                self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
+            except Exception as e:
+                self.close_connection = True
+                _log_rl("ctl-disconnect", "CTL client disconnected:", type(e).__name__)
         def do_GET(self):
             if self.path.startswith("/api/methods"):
                 apis=[{"index":i,"type":type(o).__name__,"methods":[m for m in dir(o) if not m.startswith("_")]} for i,o in enumerate(_JS_API)]
@@ -179,16 +313,38 @@ def _start_ctl():
                 q=parse_qs(urlparse(self.path).query)
                 try: since=int(q.get("since",["0"])[0])
                 except Exception: since=0
-                with _evlock: evs=list(_events[since:]); total=len(_events)
+                if since < 0: since = 0
+                with _evlock:
+                    oldest = _events[0]["seq"] if _events else _ev_next_seq
+                    latest = _ev_next_seq - 1
+                    total = _ev_next_seq
+                    evs = [e for e in _events if e.get("seq", 0) >= since]
+                wsnap = [{"uid":w.uid,"title":w.title,"url":w.real_url} for w in list(windows)]
                 cur = windows[-1].real_url if windows else None
+                master = None
+                for w in list(windows):
+                    if getattr(w, "uid", None) == "master":
+                        master = w.real_url
+                        break
+                if not master:
+                    master = cur
                 return self._send({"events":evs,"total":total,"current_url":cur,
-                                   "windows":[{"uid":w.uid,"title":w.title,"url":w.real_url} for w in windows]})
+                                   "master_url":master,"oldest_seq":oldest,"latest_seq":latest,
+                                   "truncated":bool(since < oldest),"windows":wsnap})
             return self._send({"hint":"POST /api/call {api,method,args}"},200)
         def do_POST(self):
             try:
-                ln=int(self.headers.get("Content-Length",0) or 0); body=self.rfile.read(ln) if ln else b"{}"
+                ln=int(self.headers.get("Content-Length",0) or 0)
+                if ln < 0:
+                    return self._send({"ok":False,"error":"bad content length"},400)
+                if ln > _MAX_REQUEST_BYTES:
+                    self.close_connection = True
+                    return self._send({"ok":False,"error":"request body too large"},413)
+                body=self.rfile.read(ln) if ln else b"{}"
                 req=json.loads(body or b"{}")
             except Exception as e: return self._send({"ok":False,"error":"bad json %r"%(e,)},400)
+            if not isinstance(req, dict):
+                return self._send({"ok":False,"error":"bad json object"},400)
             idx=req.get("api",0); method=req.get("method"); args=req.get("args",[]) or []; kwargs=req.get("kwargs",{}) or {}
             try:
                 obj=_JS_API[idx]; fn=getattr(obj, method)
@@ -196,13 +352,30 @@ def _start_ctl():
                 return self._send({"ok":False,"error":"lookup %r"%(e,)},400)
             if req.get("async"):
                 # Non-blocking HTTP must not mean a different asyncio owner thread.
-                _taskq.put((fn, args, kwargs, {}, threading.Event()))
+                # Reserve queue room for synchronous RPC so an async flood cannot
+                # starve interactive calls; never report started unless queued.
+                try:
+                    with _taskq_async_lock:
+                        if _taskq.qsize() >= _TASKQ_ASYNC_LIMIT:
+                            raise queue.Full
+                        _taskq.put_nowait((fn, args, kwargs, {}, threading.Event()))
+                except queue.Full:
+                    _log_rl("ctl-overload-async", "CTL busy: async queue full for", method)
+                    return self._send({"ok":False,"busy":True,"overloaded":True,"error":"stub queue busy"},503)
                 return self._send({"ok":True,"started":True,"method":method})
             # dispatch onto the start() thread (single consistent event-loop, like real pywebview)
             _log("CTL call api[%d].%s (dispatch to main)" % (idx, method))
             box={}; done=threading.Event()
-            _taskq.put((fn, args, kwargs, box, done))
-            wait_s = float(req.get("timeout", 45))
+            try:
+                _taskq.put_nowait((fn, args, kwargs, box, done))
+            except queue.Full:
+                _log_rl("ctl-overload-sync", "CTL busy: sync queue full for", method)
+                return self._send({"ok":False,"busy":True,"overloaded":True,"error":"stub queue busy"},503)
+            try:
+                wait_s = float(req.get("timeout", _RPC_WAIT))
+            except Exception:
+                wait_s = _RPC_WAIT
+            wait_s = max(0.1, min(wait_s, _RPC_WAIT))
             if done.wait(wait_s):
                 if 'exc' in box:
                     return self._send({"ok":False,"error":repr(box['exc']),"tb":box.get('tb','')},500)
@@ -211,7 +384,7 @@ def _start_ctl():
                 return self._send({"ok":True,"running":True,"method":method,"note":"still running on main thread"})
     def _run():
         try:
-            srv=_SRV(("127.0.0.1",_PORT), H); _log("CTL server up (threaded) on 127.0.0.1:%d" % _PORT); srv.serve_forever()
+            srv=_BoundedSrv(("127.0.0.1",_PORT), H); _log("CTL server up (threaded) on 127.0.0.1:%d" % _PORT); srv.serve_forever()
         except Exception as e: _log("CTL server failed", repr(e))
     threading.Thread(target=_run, daemon=True, name="stub-ctl").start()
 

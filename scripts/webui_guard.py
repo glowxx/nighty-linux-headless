@@ -50,6 +50,8 @@ def main():
           f"log rotation every {rotate_interval}s)")
     last_rp = 0.0
     last_rotate = time.time()
+    last_err_t = 0.0
+    suppressed_err = 0
     while True:
         try:
             appdata = ec.find_appdata()
@@ -68,7 +70,14 @@ def main():
                 ec.rotate_and_clean_logs(appdata)
                 last_rotate = now
         except Exception as e:
-            print("[guard] error:", repr(e))
+            now_err = time.monotonic()
+            if now_err - last_err_t >= 60.0:
+                suffix = (" (suppressed %d repeats)" % suppressed_err) if suppressed_err else ""
+                print("[guard] error:", repr(e) + suffix, flush=True)
+                last_err_t = now_err
+                suppressed_err = 0
+            else:
+                suppressed_err += 1
         time.sleep(interval)
 
 
