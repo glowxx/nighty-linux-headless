@@ -17,6 +17,13 @@ need() { command -v "$1" >/dev/null 2>&1; }
 
 print_header "NIGHTY-LINUX-HEADLESS - DOCKER DEPLOYMENT"
 
+if grep -azqE '^Raspberry Pi 5( |$)' /proc/device-tree/model 2>/dev/null &&
+   page_size="$(getconf PAGE_SIZE 2>/dev/null)" && [ "$page_size" = 16384 ]; then
+  printf '%s\n' 'Warning: Raspberry Pi 5 with 16 KB pages detected. Wine may fail to start.' \
+    'If affected, check whether your OS supports a 4 KB kernel (e.g. kernel=kernel8.img in config.txt).' \
+    'Verify the image exists and back up your boot configuration before changing it. Installation will continue.'
+fi
+
 # ── Ensure dependencies ──────────────────────────────────────────────────────
 install_git() {
   need git && return 0
