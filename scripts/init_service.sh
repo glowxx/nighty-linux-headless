@@ -26,6 +26,9 @@ nighty_detect_init_system() {
 
 nighty_systemd_unit_text() {
   local run_user="$1" workdir="$2"
+  # Keep these directives in sync with systemd/nighty.service. Only hardening
+  # that cannot block Wine/Box64 startup belongs here; namespace/seccomp
+  # restrictions need live ARM64 validation first.
   cat <<EOF
 [Unit]
 Description=Nighty headless (backend + Web UI bridge)
@@ -41,6 +44,8 @@ Restart=always
 RestartSec=5
 SuccessExitStatus=23
 RestartPreventExitStatus=23
+NoNewPrivileges=true
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

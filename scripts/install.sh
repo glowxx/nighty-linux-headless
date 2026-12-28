@@ -206,6 +206,7 @@ else
 fi
 
 # ── 4) Wine (+ Box64 on non-x86) ─────────────────────────────────────────────
+. "$HERE/scripts/wine_command.sh"
 WINE_BIN_RESOLVED=""
 NIGHTY_HOME="${NIGHTY_HOME:-$HOME/.local/share/nighty}"
 
@@ -349,7 +350,23 @@ ensure_wine_static_x86() {
   ok "static x86-64 Wine ready ($wdir)"
 }
 
-if [ "$IS_X86" = 1 ]; then
+# The Docker image bakes a complete static Wine at /opt/wine. Inside a container
+# use it instead of downloading Wine again or picking an old volume copy; any
+# stale WINE_BIN loaded from .env is ignored here and rewritten in step 5.
+# Bare-metal installs never see /.dockerenv and keep the original resolution.
+WINE_IMAGE_BIN="$(nighty_container_wine_launcher /.dockerenv /opt/wine || true)"
+if [ -n "$WINE_IMAGE_BIN" ]; then
+  if [ "$IS_X86" != 1 ]; then ensure_box64; fi
+  if [ -n "${WINE_BIN:-}" ] && [ "$WINE_BIN" != "$WINE_IMAGE_BIN" ]; then
+    info "Ignoring WINE_BIN from environment/.env ($WINE_BIN); using image Wine"
+  fi
+  if [ -e "$NIGHTY_HOME/wine" ]; then
+    info "Legacy volume Wine at $NIGHTY_HOME/wine is ignored; image Wine is used"
+  fi
+  WINE_BIN_RESOLVED="$WINE_IMAGE_BIN"
+  export WINE_BIN="$WINE_BIN_RESOLVED"
+  ok "using static Wine baked into the container image ($WINE_BIN_RESOLVED)"
+elif [ "$IS_X86" = 1 ]; then
   ensure_wine_x86
 else
   ensure_box64

@@ -59,6 +59,10 @@ RPC_PROXY_TIMEOUT = max(_env_float("BRIDGE_RPC_TIMEOUT", STUB_RPC_WAIT + 5.0), S
 PROXY_TIMEOUT = _env_float("BRIDGE_PROXY_TIMEOUT", 40.0)
 WS_CONNECT_TIMEOUT = _env_float("BRIDGE_WS_CONNECT_TIMEOUT", 10.0)
 WS_IDLE_TIMEOUT = _env_float("BRIDGE_WS_IDLE_TIMEOUT", 90.0)
+# Max client bytes forwarded before entering the select() relay loop. The loop
+# keeps draining rfile in bounded non-blocking chunks, so larger pre-buffered
+# payloads are neither dropped nor drained without limit before the 101 reply.
+WS_PREFORWARD_LIMIT = 65536
 DISCORD_TIMEOUT = _env_float("BRIDGE_DISCORD_TIMEOUT", 20.0)
 REQUEST_TIMEOUT = _env_float("BRIDGE_REQUEST_TIMEOUT", max(30.0, PROXY_TIMEOUT + 5.0))
 # A /state follower waits for the single-flight owner, but never forever: a
@@ -74,7 +78,7 @@ STUB = "http://127.0.0.1:%d" % STUB_PORT
 WEBPANEL = "http://%s:%d" % (WEBUI_HOST, WEBUI_PORT)
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
-_ctx = ssl.create_default_context(); _ctx.check_hostname = False; _ctx.verify_mode = ssl.CERT_NONE
+_ctx = ssl.create_default_context()
 
 
 _web_up_cache = {"t": 0.0, "v": False}
@@ -1448,6 +1452,8 @@ class H(BaseHTTPRequestHandler):
         with Nagle left on; under an emulated backend that delayed the upgrade
         handshake enough that socket.io kept dropping and reconnecting (the
         "Disconnected - Reconnecting…" loop in the Web UI)."""
+        if not self._origin_ok() or not self.path.startswith("/") or any(c in self.path for c in ("\r", "\n", " ")):
+            return self._send("forbidden", code=403)
         try:
             up = socket.create_connection((WEBUI_HOST, WEBUI_PORT), timeout=WS_CONNECT_TIMEOUT)
         except Exception as e:
@@ -1465,38 +1471,99 @@ class H(BaseHTTPRequestHandler):
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             except Exception:
                 pass
-        if not self._origin_ok() or not self.path.startswith("/") or any(c in self.path for c in ("\r", "\n", " ")):
-            up.close()
-            return self._send("forbidden", code=403)
-        ws_allow = ("upgrade", "connection", "cookie", "origin", "user-agent")
+        ws_origin = "http://%s:%d" % (WEBUI_HOST, WEBUI_PORT)
+        had_origin = bool((self.headers.get("Origin") or "").strip())
+        ws_allow = ("upgrade", "connection", "cookie", "user-agent")
         req = "%s %s HTTP/1.1\r\nHost: %s:%d\r\n" % (self.command, self.path, WEBUI_HOST, WEBUI_PORT)
         for k, v in self.headers.items():
             kl = k.lower()
+            if kl == "origin":
+                continue
             if (kl in ws_allow or kl.startswith("sec-websocket-")) and "\r" not in k and "\n" not in k and "\r" not in v and "\n" not in v:
                 req += "%s: %s\r\n" % (k, v)
+        if had_origin:
+            # The bridge already checked Origin against the browser's Host.
+            # Make the upstream hop same-origin too, so a native panel that
+            # validates Origin against Host does not reject the upgrade.
+            req += "Origin: %s\r\n" % ws_origin
         req += "\r\n"
         try:
             up.sendall(req.encode("latin-1", "replace"))
-            if hasattr(self.rfile, "peek"):
-                buffered = self.rfile.peek()
-                if buffered:
-                    up.sendall(self.rfile.read(len(buffered)))
         except Exception as e:
             _log_rl("ws-send", "ws send error: %r" % (e,))
             up.close(); return self._send("ws upstream error", code=502)
+        # Forward already-buffered client bytes without blocking: rfile.peek()
+        # waits for a raw read when the buffer is empty, while the browser is
+        # still waiting for the upstream's 101 response. Send at most one 64 KiB
+        # chunk here; the relay loop below drains any remainder from rfile in
+        # bounded non-blocking chunks (without unbounded pre-101 draining).
+        has_read1 = hasattr(self.rfile, "read1")
+        if has_read1:
+            buffered = b""
+            try:
+                client.setblocking(False)
+                buffered = self.rfile.read1(WS_PREFORWARD_LIMIT)
+            except (BlockingIOError, InterruptedError, OSError):
+                buffered = b""
+            finally:
+                try:
+                    client.settimeout(None)
+                except Exception:
+                    pass
+            if buffered:
+                try:
+                    up.sendall(buffered)
+                except Exception as e:
+                    _log_rl("ws-send", "ws send error: %r" % (e,))
+                    up.close(); return self._send("ws upstream error", code=502)
+
+        def read_client_now():
+            # Non-blocking read through rfile so bytes already buffered by
+            # BaseHTTPRequestHandler are returned before touching the socket.
+            try:
+                client.setblocking(False)
+                return self.rfile.read1(65536)
+            except (BlockingIOError, InterruptedError):
+                return b""
+            finally:
+                try:
+                    client.settimeout(None)
+                except Exception:
+                    pass
 
         socks = [client, up]
         try:
             while True:
-                # 90s idle ceiling: engine.io pings every 25s, so a fully silent
-                # connection for 90s is dead - anything live keeps flowing.
-                r, _, x = select.select(socks, [], socks, WS_IDLE_TIMEOUT)
-                if x or not r:
+                pending = b""
+                if has_read1:
+                    try:
+                        pending = read_client_now()
+                    except OSError:
+                        break
+                if pending:
+                    try:
+                        up.sendall(pending)
+                    except Exception:
+                        break
+                # Buffered rfile bytes are invisible to select() on the raw
+                # socket, so poll with zero timeout after moving a chunk and
+                # keep going; otherwise wait for either direction (90s idle
+                # ceiling: engine.io pings every 25s, so a silent connection
+                # for 90s is dead - anything live keeps flowing).
+                r, _, x = select.select(
+                    socks, [], socks, 0 if pending else WS_IDLE_TIMEOUT)
+                if x:
+                    break
+                if not r:
+                    if pending:
+                        continue
                     break
                 stop = False
                 for s in r:
                     try:
-                        data = s.recv(65536)
+                        data = (read_client_now()
+                                if (s is client and has_read1)
+                                else s.recv(65536))
                     except Exception:
                         stop = True; break
                     if not data:           # peer closed this direction → done
@@ -1562,7 +1629,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(build_ui())
             if _parsed_path == "/state":
                 if setup_locked() and not add_account_active():
-                    return self._send("not found", code=404)
+                    # Locked boxes need only a minimal progress signal for the
+                    # loading/authorize pages. Do not call get_state() or expose
+                    # app/event details from the stub after onboarding.
+                    return self._send(json.dumps({
+                        "mode": "main",
+                        "ready": bool(web_up()),
+                        "locked": True,
+                    }), "application/json")
                 try:
                     return self._send(json.dumps(get_state()), "application/json")
                 except Exception:
@@ -1615,12 +1689,15 @@ class H(BaseHTTPRequestHandler):
             # reachable from the LAN in normal operation. This changes nothing a
             # user sees: a locked box's legitimate traffic does not hit these paths.
             _parsed_path = urllib.parse.urlparse(self.path).path
-            if _parsed_path in ("/recheck_auth", "/check_account", "/check_bot", "/provision", "/rpc"):
+            control_paths = ("/recheck_auth", "/check_account", "/check_bot", "/provision", "/rpc")
+            if _parsed_path in control_paths:
                 if setup_locked() and not add_account_active():
                     return self._send("not found", code=404)
                 if not self._origin_ok():
                     return self._send(json.dumps({"ok": False, "error": "origin mismatch"}), "application/json", code=403)
-            if self.path.startswith("/recheck_auth"):
+            else:
+                _parsed_path = None
+            if _parsed_path == "/recheck_auth":
                 # Authorization backstop: the user confirms they authorized the
                 # bot. Lock the setup as complete so the authorize screen never
                 # reappears (only uninstall.sh's reset re-opens it), and restart
@@ -1632,13 +1709,13 @@ class H(BaseHTTPRequestHandler):
                 except Exception:
                     pass
                 return self._send(json.dumps({"ok": True, "restarting": True}), "application/json")
-            if self.path.startswith("/check_account"):
+            if _parsed_path == "/check_account":
                 # Validate a Discord account token against the API (resolves the
                 # username used as the login key). Nothing is written yet.
                 try: tok = json.loads(body or b"{}").get("token", "")
                 except Exception: tok = ""
                 return self._send(json.dumps(check_account_token(tok)), "application/json")
-            if self.path.startswith("/check_bot"):
+            if _parsed_path == "/check_bot":
                 # Validate the bot token + its intents, and return the OAuth
                 # authorize URL for the final step. Nothing is handed to Nighty.
                 try: tok = json.loads(body or b"{}").get("token", "")
@@ -1649,7 +1726,7 @@ class H(BaseHTTPRequestHandler):
                     chk["authorize_url"] = bot_authorize_url(
                         chk["app_id"], _app_integration_types(app if isinstance(app, dict) else {}))
                 return self._send(json.dumps(chk), "application/json")
-            if self.path.startswith("/provision"):
+            if _parsed_path == "/provision":
                 # Single-shot onboarding: validate license + tokens, enforce the
                 # OAuth gate, write auth.json + nighty.config directly, restart.
                 try: p = json.loads(body or b"{}")
@@ -1662,7 +1739,7 @@ class H(BaseHTTPRequestHandler):
                 # only once the bot is confirmed linked, so a reload during the
                 # verify/authorize window still serves the wizard, not the panel.
                 return self._send(json.dumps(res), "application/json")
-            if self.path.startswith("/rpc"):
+            if _parsed_path == "/rpc":
                 req = urllib.request.Request(STUB + "/api/call", data=_rpc_request_body(body),
                                              headers={"Content-Type": "application/json"}, method="POST")
                 try:

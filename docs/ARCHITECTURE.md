@@ -123,7 +123,7 @@ Everything Nighty and this wrapper persist lives **outside the repository**, whi
 | Path | What it holds |
 |------|---------------|
 | `$NIGHTY_HOME/prefix/` | the **Wine prefix** (`WINEPREFIX`) - the Windows world Nighty runs in |
-| `$NIGHTY_HOME/wine/` | the static x86-64 Wine build (non-x86 hosts only) |
+| `$NIGHTY_HOME/wine/` | the static x86-64 Wine build on bare-metal hosts (Docker images use the complete Wine baked at `/opt/wine`) |
 | `$NIGHTY_HOME/backend.log`, `bridge.log`, `guard.log`, `stub_webview.log` | logs |
 
 **Nighty's own config - inside the prefix**, at `$NIGHTY_HOME/prefix/drive_c/users/<user>/AppData/Roaming/Nighty Selfbot/`:
