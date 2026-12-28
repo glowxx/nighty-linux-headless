@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# nighty-linux-headless — orchestrator
+# nighty-linux-headless - orchestrator
 #
 #  This single script brings up the WHOLE stack and keeps it alive:
 #    • a virtual display (Xvfb)
-#    • config enforcement (notifications off, Web UI on) — pre-launch + continuous
+#    • config enforcement (notifications off, Web UI on) - pre-launch + continuous
 #    • the LAN Web UI bridge (port 8088)
 #    • the Nighty backend (Wine, headless) with auto-relaunch
 #
 #  Run it with no arguments and it asks whether to start once or to install
-#  itself as a service (autostart on every boot) — and does the setup
+#  itself as a service (autostart on every boot) - and does the setup
 #  for you. With --run it just starts the stack (this is what the service uses).
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
@@ -67,7 +67,7 @@ export NIGHTY_STUB_PORT="$STUB_PORT"
 export NIGHTY_STUB_LOG="${NIGHTY_STUB_LOG:-Z:$NIGHTY_DIAG_DIR/stub_webview.log}"
 # Headless DLL overrides. Nighty's GUI is stubbed out and the backend is pure
 # Python, so we disable the Windows components that only crash or hang on a
-# headless box: .NET (mscoree), Internet Explorer (mshtml — its first-run calls
+# headless box: .NET (mscoree), Internet Explorer (mshtml - its first-run calls
 # the unimplemented advpack.RegInstall and aborts the process), and desktop
 # integration (winemenubuilder). Override via WINEDLLOVERRIDES in .env if needed.
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree=d;mshtml=d;winemenubuilder.exe=d}"
@@ -76,7 +76,7 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree=d;mshtml=d;winemenubuilder.
 # stdout codec is cp1252, so those lines raise UnicodeEncodeError
 # ("--- Logging error ---"), are lost, and flood backend.log with tracebacks (I/O
 # that competes with the emulated bot). PYTHONIOENCODING changes ONLY the stdio
-# text encoding — NOT the default open() encoding — so Nighty's cp1252 config file
+# text encoding - NOT the default open() encoding - so Nighty's cp1252 config file
 # handling is left exactly as-is.
 export PYTHONIOENCODING="${PYTHONIOENCODING:-utf-8}"
 
@@ -288,7 +288,7 @@ setup_autostart_systemd() {
   $SUDO systemctl daemon-reload || { log "daemon-reload failed"; return 1; }
   $SUDO systemctl enable --now nighty.service || { log "enabling service failed"; return 1; }
   echo
-  log "Autostart is ON — Nighty now starts on every boot and is running already."
+  log "Autostart is ON - Nighty now starts on every boot and is running already."
   echo "    status:   systemctl status nighty"
   echo "    live log: journalctl -u nighty -f"
   echo "    panel:    http://<this-host-ip>:$BRIDGE_PORT/"
@@ -308,7 +308,7 @@ setup_autostart_openrc() {
   $SUDO rc-update add nighty default || { log "rc-update add failed"; return 1; }
   $SUDO rc-service nighty start || { log "starting the service failed"; return 1; }
   echo
-  log "Autostart is ON — Nighty now starts on every boot and is running already."
+  log "Autostart is ON - Nighty now starts on every boot and is running already."
   echo "    status:   rc-service nighty status"
   echo "    live log: tail -f $NIGHTY_DIAG_DIR/service.log"
   echo "    panel:    http://<this-host-ip>:$BRIDGE_PORT/"
@@ -332,7 +332,7 @@ setup_autostart_runit() {
   mkdir -p "$NIGHTY_DIAG_DIR/svlog" 2>/dev/null || true
   $SUDO ln -sfn "$svdir" "$link_dir/nighty" || { log "linking the service failed"; return 1; }
   echo
-  log "Autostart is ON — runsvdir starts Nighty on every boot (it can take a few seconds to appear)."
+  log "Autostart is ON - runsvdir starts Nighty on every boot (it can take a few seconds to appear)."
   echo "    status:   sv status nighty"
   echo "    live log: tail -f $NIGHTY_DIAG_DIR/svlog/current"
   echo "    panel:    http://<this-host-ip>:$BRIDGE_PORT/"
@@ -1080,7 +1080,7 @@ run_stack() {
 
   if [ ! -s "$NIGHTY_STUB" ]; then
     if [ -f "$NIGHTY_EXE" ]; then
-      log "$NIGHTY_STUB not found or empty — auto-generating from $NIGHTY_EXE..."
+      log "$NIGHTY_STUB not found or empty - auto-generating from $NIGHTY_EXE..."
       if ! run_fg_bounded 300 bash "$HERE/scripts/install.sh"; then
         log "FATAL: Failed to auto-generate $NIGHTY_STUB from $NIGHTY_EXE."
         return 1
@@ -1186,12 +1186,12 @@ run_stack() {
     GUARD_PID=$!
   fi
 
-  # Web UI bridge — kept alive in its own loop (FD 9 closed).
+  # Web UI bridge - kept alive in its own loop (FD 9 closed).
   run_bridge_loop 9>&- &
   BRIDGE_LOOP_PID=$!
-  log "Web UI bridge up — open  http://<this-host-ip>:$BRIDGE_PORT/"
+  log "Web UI bridge up - open  http://<this-host-ip>:$BRIDGE_PORT/"
 
-  # Backend — relaunch forever (covers a UI-triggered restart/close, FD 9 closed).
+  # Backend - relaunch forever (covers a UI-triggered restart/close, FD 9 closed).
   run_backend_loop 9>&- &
   BACKEND_LOOP_PID=$!
 
@@ -1212,7 +1212,7 @@ Commands:
   help        Show this help.
 
 With no command it shows an interactive menu. Tip: when using the menu, do NOT
-background it with '&' — a backgrounded prompt can't read the terminal. Use a
+background it with '&' - a backgrounded prompt can't read the terminal. Use a
 command instead, e.g.  bash scripts/run.sh autostart
 EOF
 }
@@ -1227,7 +1227,7 @@ case "${1:-}" in
 esac
 
 # No command: if there's no real terminal (piped, or launched as a service),
-# just run — never block on a prompt we can't show.
+# just run - never block on a prompt we can't show.
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   run_stack; exit $?
 fi
@@ -1236,13 +1236,13 @@ fi
 # the read fails cleanly (and we default to "run once") instead of suspending.
 trap '' TTIN
 echo
-echo "  Nighty headless — how do you want to run it?"
-echo "    1) Run now (one-off, in this terminal — Ctrl+C stops it)"
-echo "    2) Set up autostart (systemd/OpenRC/runit) — starts automatically on every boot"
+echo "  Nighty headless - how do you want to run it?"
+echo "    1) Run now (one-off, in this terminal - Ctrl+C stops it)"
+echo "    2) Set up autostart (systemd/OpenRC/runit) - starts automatically on every boot"
 echo
 printf "  Choice [1/2] (Enter = 1): "
 if ! read -r choice; then
-  echo; echo "  (no terminal input — starting once. For autostart run:  bash scripts/run.sh autostart)"
+  echo; echo "  (no terminal input - starting once. For autostart run:  bash scripts/run.sh autostart)"
   choice=1
 fi
 trap - TTIN
@@ -1250,5 +1250,5 @@ trap - TTIN
 case "${choice:-1}" in
   2)      setup_autostart; exit $? ;;
   1|"")   run_stack ;;
-  *)      echo "  Unrecognised choice '$choice' — starting once."; run_stack ;;
+  *)      echo "  Unrecognised choice '$choice' - starting once."; run_stack ;;
 esac

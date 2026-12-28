@@ -1,11 +1,11 @@
 # nighty-linux-headless
 
-**Run Nighty headless on Linux and access its built-in Web UI effortlessly over your LAN** — even without a desktop environment! 
+**Run Nighty headless on Linux and access its built-in Web UI effortlessly over your LAN** - even without a desktop environment! 
 
 It repackages Nighty to run on Linux servers. On **x86-64**, Nighty runs under Wine, which translates its Windows API calls into native POSIX ones. On **ARM64** (like Raspberry Pi), it additionally runs through an x86-64 emulator (Box64) under Wine. 
 
 > [!WARNING]
-> **Disclaimer:** This is an unofficial, community interop/automation tool. It is **not** affiliated with or endorsed by Nighty. It does **not** include, redistribute, crack, or unlicense Nighty — you must supply your own legally obtained copy and valid license. Nighty is a Discord **selfbot**; automating a user account can violate Discord's Terms of Service. Use it only with your own account, on your own hardware, at your own risk.
+> **Disclaimer:** This is an unofficial, community interop/automation tool. It is **not** affiliated with or endorsed by Nighty. It does **not** include, redistribute, crack, or unlicense Nighty - you must supply your own legally obtained copy and valid license. Nighty is a Discord **selfbot**; automating a user account can violate Discord's Terms of Service. Use it only with your own account, on your own hardware, at your own risk.
 
 ---
 
@@ -43,7 +43,7 @@ graph LR
 
 ## Requirements
 
-You only need three things — **the installer handles the rest**:
+You only need three things - **the installer handles the rest**:
 
 1. Any **Linux** host with **`sudo`** access and an **internet connection**.
 2. Your own **`Nighty.exe`** and a valid Nighty license.
@@ -208,7 +208,7 @@ Select the **Reset configuration** option matching your deployment method to saf
 
 - Only the **bridge (8088)** is meant to be LAN-reachable.
 - The bridge does not store tokens; it securely forwards them to the local backend.
-- The LAN bridge has no transport encryption — run it only on a trusted LAN, or put it behind a VPN for remote access.
+- The LAN bridge has no transport encryption - run it only on a trusted LAN, or put it behind a VPN for remote access.
 - Your `.env` (credentials) and Wine prefix (tokens) are git-ignored. Never commit them!
 
 ---
@@ -218,11 +218,11 @@ Select the **Reset configuration** option matching your deployment method to saf
 ### 📂 Easy Diagnostics & Log Sharing
 
 All diagnostic logs and auto-generated system summaries are collected in the **`diagnostics/`** directory in the project root. The wrapper's own logs are rotated at 10 MB (keeping `.1`–`.3` backups); Nighty's `nighty.log` is mirrored here but never rewritten in place, because the backend holds it open:
-- **`system_info.txt`** — Complete sanitized environment, memory, disk, network, and crash signature report.
-- **`backend.log`** — Wine, emulator, and backend execution stream.
-- **`nighty.log`** — Nighty bot internal Discord engine and command logs.
-- **`bridge.log`** — Web UI bridge & proxy log.
-- **`guard.log` & `xvfb.log`** — Configuration guard and virtual display logs.
+- **`system_info.txt`** - Complete sanitized environment, memory, disk, network, and crash signature report.
+- **`backend.log`** - Wine, emulator, and backend execution stream.
+- **`nighty.log`** - Nighty bot internal Discord engine and command logs.
+- **`bridge.log`** - Web UI bridge & proxy log.
+- **`guard.log` & `xvfb.log`** - Configuration guard and virtual display logs.
 
 If you ever encounter an issue or need help, share the files from your **`diagnostics/`** folder.
 
@@ -281,7 +281,7 @@ If you ever encounter an issue or need help, share the files from your **`diagno
 
 ## Support
 
-If this project saved you some time, a tip is hugely appreciated — thank you! 
+If this project saved you some time, a tip is hugely appreciated - thank you! 
 
 - **Ko-fi:** https://ko-fi.com/glowxx
 - **Litecoin (LTC):** `ltc1qz76tezwulr25xmv8xzzu7wgs9rkjl20mlplgew`

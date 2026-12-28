@@ -78,7 +78,7 @@ if [ "$is_docker" -eq 1 ]; then
 else
   info "Detected Bare Metal deployment. Re-running installer for new dependencies..."
   if ! bash scripts/install.sh; then
-    warn "install.sh failed — aborting restart."
+    warn "install.sh failed - aborting restart."
     exit 1
   fi
   

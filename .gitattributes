@@ -1,4 +1,4 @@
-# This project runs on Linux — keep LF endings so shell scripts stay executable.
+# This project runs on Linux - keep LF endings so shell scripts stay executable.
 * text=auto eol=lf
 *.sh text eol=lf
 *.py text eol=lf

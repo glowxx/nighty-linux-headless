@@ -3,7 +3,7 @@
 Web UI hard-enforcement loop.
 
 The native desktop GUI cannot render on a headless box, so the Web UI is the
-ONLY usable interface. If Nighty — or the user via the interface — disables the
+ONLY usable interface. If Nighty - or the user via the interface - disables the
 Web UI, this guard re-asserts it within a few seconds:
 
   • nighty.config  -> web = true
@@ -29,7 +29,7 @@ import enforce_config as ec  # same directory
 
 def main():
     if os.environ.get("ENFORCE_WEBUI", "1") != "1":
-        print("[guard] ENFORCE_WEBUI disabled — guard not running.")
+        print("[guard] ENFORCE_WEBUI disabled - guard not running.")
         return
     def _ef(name, default):
         try:
@@ -41,7 +41,7 @@ def main():
     # The in-memory RP crash-guard (stop_unsafe_running_profile) polls Nighty's live
     # profile state through the stub, which DISPATCHES ONTO NIGHTY'S MAIN THREAD.
     # On an emulated backend (Box64) doing that every few seconds steals CPU from
-    # the bot's asyncio loop and shows up as gateway "heartbeat blocked" warnings —
+    # the bot's asyncio loop and shows up as gateway "heartbeat blocked" warnings -
     # which make the bot miss Discord's 3s interaction ACK window ("the application
     # did not respond"). The cheap, local on-disk guard (enforce_safe_presence)
     # already forces run_at_startup=False for RPC presets EVERY cycle, so they never

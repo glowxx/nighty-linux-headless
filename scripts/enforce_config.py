@@ -4,10 +4,10 @@ Enforce Nighty's on-disk configuration for a headless deployment.
 
 Run once before each launch (by run.sh) and continuously (by webui_guard.py):
 
-  • notifications.json — disable EVERY boolean under the `toast` and `sound`
+  • notifications.json - disable EVERY boolean under the `toast` and `sound`
     groups, so a headless box never tries to raise desktop popups or play sounds.
-  • web_config.json    — set the Web UI credentials / host / port from .env.
-  • nighty.config      — force  web = true  (Web UI must always be available;
+  • web_config.json    - set the Web UI credentials / host / port from .env.
+  • nighty.config      - force  web = true  (Web UI must always be available;
     it is the only usable interface on a machine without a desktop GUI).
 
 All locations come from the environment (see .env.example). Nothing is hardcoded.
@@ -15,8 +15,8 @@ All locations come from the environment (see .env.example). Nothing is hardcoded
 Settings are read from the project's `.env` FILE first, and only then from the
 process environment. Parsing `.env` directly is deliberate: the Web UI credentials
 (and the runtime paths) must come from the user's file even when this runs with a
-stale or empty environment — e.g. after a configuration reset, or detached from
-run.sh — so we never silently fall back to a hardcoded default while a `.env`
+stale or empty environment - e.g. after a configuration reset, or detached from
+run.sh - so we never silently fall back to a hardcoded default while a `.env`
 exists.
 """
 import os, sys, json, glob, shutil, time, filecmp, stat, tempfile
@@ -72,7 +72,7 @@ def _env_file_vals():
 def env(k, d=None):
     """Resolve a setting, preferring the project's .env FILE over the process
     environment, and only then a hardcoded default. As long as .env exists and
-    defines the key, that value wins — never the default."""
+    defines the key, that value wins - never the default."""
     fv = _env_file_vals()
     if k in fv:
         return fv[k]
@@ -125,7 +125,7 @@ def _atomic_copy(src, dst, mode=None):
 
 
 def _save(path, obj):
-    # Nighty reads these files with the process default encoding — cp1252 under
+    # Nighty reads these files with the process default encoding - cp1252 under
     # Wine, exactly as on Windows. Any raw non-ASCII byte we write here (e.g. an
     # emoji inside a Rich-Presence / Custom-Status profile) makes Nighty's own
     # read raise UnicodeDecodeError('charmap', …) and return HTTP 500 on save.
@@ -205,7 +205,7 @@ def _backup_differs_from_source(source_path, backup_path):
 def enforce_web(appdata):
     msgs = []
 
-    # web_config.json — credentials, host, port
+    # web_config.json - credentials, host, port
     wc_path = os.path.join(appdata, "web_config.json")
     wc = _load(wc_path)
     if not isinstance(wc, dict):
@@ -229,7 +229,7 @@ def enforce_web(appdata):
     else:
         msgs.append("web_config ok")
 
-    # nighty.config — web must stay true (hard enforcement + auto-recovery from .bak)
+    # nighty.config - web must stay true (hard enforcement + auto-recovery from .bak)
     nc_path = os.path.join(appdata, "nighty.config")
     nc = _load(nc_path)
     if not isinstance(nc, dict) or not os.path.exists(nc_path) or os.path.getsize(nc_path) == 0:
@@ -282,7 +282,7 @@ def _active_profile_is_rpc(d):
     fetch image assets through the bundled Go tls-client, whose JSON handling
     intermittently segfaults under Box64 and takes the whole backend down.
     Custom-status rotators (text/emoji only) do not fetch those assets and are
-    safe to auto-run. `d` is either profile.json or the getUserProfiles result —
+    safe to auto-run. `d` is either profile.json or the getUserProfiles result -
     both carry {active_profile, profiles}."""
     if env("NIGHTY_RPC_GUARD", "auto").lower() in ("off", "0", "false"):
         return False
@@ -295,7 +295,7 @@ def _active_profile_is_rpc(d):
 
 def enforce_safe_presence(appdata):
     """Keep data/profile.json readable by Nighty, and stop only crash-prone
-    presets from auto-running — without clobbering the user's startup choice for
+    presets from auto-running - without clobbering the user's startup choice for
     safe ones.
 
       • Encoding: Nighty reads this file with the cp1252 default under Wine, so a
@@ -313,13 +313,13 @@ def enforce_safe_presence(appdata):
         return "skip (no profile.json)"
     changed = False
     if _active_profile_is_rpc(d):
-        note = "RPC profile — auto-start disabled (Box64 crash hazard)"
+        note = "RPC profile - auto-start disabled (Box64 crash hazard)"
         for k in ("running", "run_at_startup"):
             if d.get(k) is not False:
                 d[k] = False
                 changed = True
     else:
-        note = "custom-status profile — startup left to user"
+        note = "custom-status profile - startup left to user"
     if changed or _has_non_ascii(path):
         _save(path, d)
     return note
@@ -390,7 +390,7 @@ def stop_unsafe_running_profile():
 
 # Notification sounds Nighty fetches on demand from its CDN. Nighty downloads
 # them with urllib, whose default User-Agent ("Python-urllib/x.y") Cloudflare
-# rejects with HTTP 403 — so the file never lands in data/sounds/ and Nighty
+# rejects with HTTP 403 - so the file never lands in data/sounds/ and Nighty
 # retries on every matching event (the user-visible "Error downloading sound
 # nicknames.mp3 (…/sounds/nickupdates.mp3): HTTP Error 403: Forbidden"). We
 # fetch them once with a browser User-Agent (which the CDN serves with 200) so
@@ -490,16 +490,16 @@ def prefetch_sounds(appdata):
 
 
 # Nighty's user-history tracker (data/misc/user_history.json) is rewritten IN FULL
-# on the bot's asyncio event loop by the onUserUpdate listener — every time a
+# on the bot's asyncio event loop by the onUserUpdate listener - every time a
 # tracked user changes name/avatar. Left unbounded the file grows to many MB; on
 # the emulated backend that whole-file json.dump then blocks the loop for seconds,
 # so the gateway heartbeat times out ("heartbeat blocked") and the bot misses
 # Discord's 3s interaction ACK ("the application did not respond"). Nighty offers
-# no switch to turn the tracker off and we cannot touch its frozen writer — but we
+# no switch to turn the tracker off and we cannot touch its frozen writer - but we
 # CAN cap the file it loads: pruning it here, ONCE before each backend launch and
 # BEFORE Nighty reads it, keeps Nighty's in-memory dict (and therefore every
 # rewrite) small for the whole session. We keep the most-recently-added users and
-# write ASCII (cp1252-safe, see _save). Runs at startup only — mid-session pruning
+# write ASCII (cp1252-safe, see _save). Runs at startup only - mid-session pruning
 # would just be overwritten from Nighty's larger in-memory copy.
 USER_HISTORY_MAX_BYTES = int(env("USER_HISTORY_MAX_BYTES", "524288") or "524288")  # 512 KiB
 
@@ -690,7 +690,7 @@ def rotate_and_clean_logs(appdata):
 def main():
     appdata = find_appdata()
     if not appdata:
-        print("[enforce] Nighty appdata not found yet — it appears after the first launch.")
+        print("[enforce] Nighty appdata not found yet - it appears after the first launch.")
         return 0
     print("[enforce] appdata:", appdata)
     print("[enforce] notifications:", enforce_notifications(appdata))

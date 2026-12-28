@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# nighty-linux-headless — docker start script
+# nighty-linux-headless - docker start script
 #
 #  Run this AFTER uploading your Nighty.exe to start the Docker container.
 # ─────────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# nighty-linux-headless — docker installer
+# nighty-linux-headless - docker installer
 #
 #  One-liner deployment script for Docker environments.
 #  Usage: bash <(curl -sL https://raw.githubusercontent.com/glowxx/nighty-linux-headless/main/scripts/docker-install.sh)

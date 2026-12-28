@@ -190,8 +190,8 @@ reset_config_bare_metal() {
   info "Restarting Nighty so it boots into a fresh setup flow…"
   # Prefer a clean systemd restart when the service supervises Nighty. Use
   # non-interactive sudo so this never hangs on a password prompt; if that is not
-  # possible we fall back to bouncing the backend directly (the supervisor — the
-  # service's own run.sh loop, or a manual run.sh — relaunches it either way).
+  # possible we fall back to bouncing the backend directly (the supervisor - the
+  # service's own run.sh loop, or a manual run.sh - relaunches it either way).
   restarted=0
   if need systemctl && systemctl is-active --quiet nighty.service; then
     if ${SUDO:+$SUDO -n} systemctl restart nighty.service 2>/dev/null; then

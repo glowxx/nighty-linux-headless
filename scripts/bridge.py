@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-nighty-linux-headless — LAN bridge.
+nighty-linux-headless - LAN bridge.
 
 Exposes Nighty's native Web UI (the "legacy" interface) safely over the LAN, and
 provides a clean first-run onboarding flow (paste account token, then bot/app
@@ -289,8 +289,8 @@ def _discord_bot_get(token, path):
 def check_bot_token(token):
     """Validate a bot token and report its privileged-intent state.
 
-    We talk to Discord's own API as the bot, so we know — before Nighty ever
-    sees the token — whether it is valid and whether the intents the bot needs
+    We talk to Discord's own API as the bot, so we know - before Nighty ever
+    sees the token - whether it is valid and whether the intents the bot needs
     are switched on. Returns a dict the onboarding page understands:
 
       valid        - the token authenticated as a bot
@@ -345,11 +345,11 @@ def _write_app_id(app_id):
 def submit_bot_token(token):
     """Hand a validated bot token to Nighty (its MainApi.getAppTokenInput step).
 
-    The page already ran check_bot_token, but we never trust the page — we
+    The page already ran check_bot_token, but we never trust the page - we
     re-validate the token and its intents here. Then we feed it to Nighty. If
     Nighty has no application context yet (it raises KeyError('app')), we set one
     up by pointing AppCreateApi at the token's OWN application's dev-portal URLs.
-    Because we supply the bot token ourselves, Nighty never has to reset it —
+    Because we supply the bot token ourselves, Nighty never has to reset it -
     which is exactly why this avoids the developer-portal password and captcha.
     """
     token = (token or "").strip()
@@ -366,7 +366,7 @@ def submit_bot_token(token):
     def feed():
         # getAppTokenInput is long-running: it saves the token and logs the bot
         # in. The stub normally answers {"running": true} at once, but under load
-        # the HTTP call can time out while the work continues on the main thread —
+        # the HTTP call can time out while the work continues on the main thread -
         # that is "accepted", not "failed", so don't surface it as an error.
         r = stub_call(main_idx, "getAppTokenInput", [token])
         if not r.get("ok") and "timed out" in (r.get("error") or "").lower():
@@ -423,7 +423,7 @@ def check_account_token(token):
 def _bot_authorized(token, app):
     """Pre-flight OAuth check: has the companion bot been authorized/installed yet?
 
-    Guild-install apps expose a reliable, real-time signal — a non-empty guild
+    Guild-install apps expose a reliable, real-time signal - a non-empty guild
     list. User-install apps do NOT: Discord's approximate_user_install_count is
     cached and lags badly right after authorize (a freshly-approved app reads 0
     for a long time, while one installed hours earlier reads 1), so a 0 here is
@@ -434,7 +434,7 @@ def _bot_authorized(token, app):
     guild. For user-installable apps we defer to the authoritative post-boot gate
     instead of the stale count: after provisioning, bot_link_status() reads the
     backend log and, when the bot really is unauthorized, on_ready fails
-    (NotFound 10003) — which drives the 'authorize' backstop mode. That gate is
+    (NotFound 10003) - which drives the 'authorize' backstop mode. That gate is
     real-time and never a false positive."""
     _, gl = _discord_bot_get(token, "/users/@me/guilds")
     if isinstance(gl, list) and gl:
@@ -442,7 +442,7 @@ def _bot_authorized(token, app):
     if (app or {}).get("approximate_user_install_count") or 0:
         return True
     # No guild, cached-0 install count: authorized iff the app supports user
-    # install (can't confirm here — let the post-boot auth-screen gate decide).
+    # install (can't confirm here - let the post-boot auth-screen gate decide).
     return 1 in _app_integration_types(app)
 
 
@@ -525,7 +525,7 @@ def _boot_link_signals(seg):
 
 
 def _boot_gen():
-    """How many times the backend has booted so far — one 'CTL server up' line per
+    """How many times the backend has booted so far - one 'CTL server up' line per
     launch. Used as a boundary so post-restart verification reads the NEW boot's
     log segment, never a stale success from the previous account."""
     p = _backend_log_path()
@@ -542,7 +542,7 @@ def _bot_link_probe(prev_gen):
     actually linked after a restart, reading Nighty's own backend log rather than
     Discord's cached install counts (which lag in both directions and cannot tell
     an authorized user-install from a de-authorized one). Scoped to the NEW boot
-    only — a "CTL server up" beyond prev_gen — so a stale success from the
+    only - a "CTL server up" beyond prev_gen - so a stale success from the
     previous account is never read. Returns:
       'booting'      - the new backend has not produced a verdict yet.
       'connected'    - positive proof in the new boot: bot logged in AND commands
@@ -675,7 +675,7 @@ def provision(license_key, account_token, bot_token, make_active=True, restart=T
         # client), NOT here: Discord's install counts are cached and lag in both
         # directions, so the real signal is whether Nighty's own companion bot
         # links after boot. We must NOT block this HTTP request on the ~60-90s
-        # boot — a long-held request was dropping on the LAN and surfacing a false
+        # boot - a long-held request was dropping on the LAN and surfacing a false
         # "Bridge not reachable" even though provisioning had succeeded. So we
         # arm a verify marker and return immediately; get_state then reports
         # loading -> main (bot linked) or authorize (bot not authorized).
@@ -763,7 +763,7 @@ def bot_authorize_url(app_id, integration_types=None):
     base = "https://discord.com/oauth2/authorize"
     types = integration_types or []
     # Nighty's companion bot runs on the ACCOUNT, so prefer user-install
-    # (integration_type=1) whenever the app supports it — even when it also allows
+    # (integration_type=1) whenever the app supports it - even when it also allows
     # guild install. The guild ("add to server") flow is only correct for apps
     # that do NOT support user-install at all, so it stays as the fallback.
     if 1 in types:
@@ -774,12 +774,12 @@ def bot_authorize_url(app_id, integration_types=None):
 def authorization_status():
     """Report whether the bot is authorized on the account yet, plus the link to fix it.
 
-    We ask Discord, as the bot, whether it is installed anywhere — added to at
+    We ask Discord, as the bot, whether it is installed anywhere - added to at
     least one server (guild install) or installed on at least one account (user
     install). When it is installed nowhere, Nighty parks on its auth screen and
     the Web UI never starts; authorize_url is what the user opens to authorize it.
     The 'authorized' flag is a best-effort hint (Discord's install counts are
-    approximate and cached) — the authoritative signal we gate the UI on is Nighty
+    approximate and cached) - the authoritative signal we gate the UI on is Nighty
     itself parking on auth.html."""
     tok = saved_bot_token()
     app_id = saved_app_id()
@@ -853,7 +853,7 @@ def save_license(key):
 
     Without a license Nighty connects to its own server unlicensed; the bot's
     on_ready then aborts with KeyError('motd') *before* the slash-command tree is
-    synced — so the bot shows up online but every command answers "not found".
+    synced - so the bot shows up online but every command answers "not found".
     We let Nighty's own saver run (for any in-memory activation) and also write
     auth.json directly so it is in place for the next launch.
     """
@@ -880,13 +880,13 @@ def save_license(key):
         except Exception as e:
             return {"ok": False, "error": "Could not save the license: %r" % (e,)}
     if not license_set():
-        return {"ok": False, "error": "License was not saved — check the key and try again."}
+        return {"ok": False, "error": "License was not saved - check the key and try again."}
     # Nighty reads the license once, at startup, so a key saved into a running
     # backend is ignored by the in-memory client (the bot would still hit
     # KeyError('motd')). Restart the backend so it boots WITH the license on
     # disk. run.sh's keep-alive loop relaunches it. We do this now, before any
     # account is active, so the selfbot does not auto-start and race the rest of
-    # onboarding — sign-in + bot then run on a freshly-licensed backend.
+    # onboarding - sign-in + bot then run on a freshly-licensed backend.
     try:
         _kill_nighty_stub()
     except Exception:
@@ -940,8 +940,8 @@ def bot_link_status():
     This is the authoritative 'is the bot linked?' check, and it deliberately does
     NOT trust Discord's application install counts: those are approximate and
     cached, so a disconnected user-install bot still reports a stale install (a
-    false positive). Nighty also does not halt when the bot is disconnected — it
-    boots, syncs global commands and serves the panel regardless — so 'panel is up'
+    false positive). Nighty also does not halt when the bot is disconnected - it
+    boots, syncs global commands and serves the panel regardless - so 'panel is up'
     is not proof the bot works either.
 
     Instead we read Nighty's own backend log. When the bot is no longer authorized
@@ -984,7 +984,7 @@ def panel_blocked():
     """True when the box is onboarded but the bot is not actually linked.
 
     Used to stop the bridge from serving the native panel in the unauthorized
-    state — Nighty itself would happily serve it, so the gate lives here. Once the
+    state - Nighty itself would happily serve it, so the gate lives here. Once the
     setup is locked, the panel is never blocked: a completed install always boots
     straight through."""
     if setup_locked():
@@ -1059,13 +1059,13 @@ def _compute_state():
     # Post-provision verification window. /provision no longer blocks on the boot
     # (that dropped on the LAN and showed a false "Bridge not reachable"); it arms
     # a verify marker and returns at once, and the client polls here. We gate on
-    # Nighty's own backend log — the authoritative signal — not Discord's cached
+    # Nighty's own backend log - the authoritative signal - not Discord's cached
     # install counts. This also covers add-account on a locked box, which the
     # plain "locked => main" shortcut below would otherwise wave straight through.
     verify = _read_verify()
     if verify is not None and (time.time() - verify.get("ts", 0)) > 300:
         # Safety net: never let a stuck verification (e.g. a backend that never
-        # emits a verdict) brick the panel — give up after 5 min and let the
+        # emits a verdict) brick the panel - give up after 5 min and let the
         # normal main/authorize logic take over.
         _clear_verify()
         verify = None
@@ -1087,19 +1087,19 @@ def _compute_state():
     locked = setup_locked()
     if locked:
         # Lockdown: setup already completed once. Never re-enter any setup or
-        # authorization screen — boot straight into the working state. (Reset is
+        # authorization screen - boot straight into the working state. (Reset is
         # only possible via uninstall.sh's 'Reset Configuration Only'.)
         mode = "main"
     elif not _onboarded():
         # Not fully onboarded yet (license, account token or bot token missing).
         # The new wizard collects everything client-side and provisions in one
-        # shot, so we no longer track Nighty's per-screen sub-state — a single
+        # shot, so we no longer track Nighty's per-screen sub-state - a single
         # 'setup' mode drives the whole flow regardless of Nighty's current page.
         mode = "setup"
     elif not bot_link_status()["connected"]:
         # Onboarded but the bot is not actually linked (Nighty boots and serves
         # the panel even when the bot is disconnected, so check the link
-        # explicitly) — present the authorization backstop.
+        # explicitly) - present the authorization backstop.
         mode = "authorize"
     else:
         mode = "main"
@@ -1178,7 +1178,7 @@ function set(t,cls){msg.textContent=t;st.className='status'+(cls?' '+cls:'');dot
 // instead of crashing on "Unexpected token '<'".
 async function jtry(path,opts){try{var r=await fetch(path,Object.assign({cache:'no-store'},opts||{}));var t=await r.text();try{return JSON.parse(t);}catch(e){return null;}}catch(e){return null;}}
 // POST JSON, auto-retrying while the response is non-JSON (backend still coming up).
-async function jpost(path,body,onwait){for(var i=0;i<60;i++){var j=await jtry(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(j!==null)return j;if(onwait)onwait(i+1);await new Promise(function(r){setTimeout(r,2500);});}return {ok:false,error:'backend not responding (still starting?) — reload to retry'};}
+async function jpost(path,body,onwait){for(var i=0;i<60;i++){var j=await jtry(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(j!==null)return j;if(onwait)onwait(i+1);await new Promise(function(r){setTimeout(r,2500);});}return {ok:false,error:'backend not responding (still starting?) - reload to retry'};}
 async function rpc(idx,method,args){var j=await jpost('/rpc',{api:idx,method:method,args:args||[]});if(!j||!j.ok)throw new Error((j&&j.error)||'rpc');return j.result;}
 """
 
@@ -1195,19 +1195,19 @@ def setup_page(title="Nighty <span>&middot; Setup</span>", first_lead=None, skip
     step; /provision then reuses the saved license."""
     sl = license_set() if skip_license is None else bool(skip_license)
     return ("""<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Nighty &mdash; Setup</title><style>%s</style></head><body>
+<title>Nighty - Setup</title><style>%s</style></head><body>
 <div class=shell>
   <div class=brand><div class=mark></div><div class=name>%s</div></div>
   <div class=card>
     <div class=steps id=steps><div class=seg><i></i></div><div class=seg><i></i></div><div class=seg><i></i></div><div class=seg><i></i></div></div>
     <div class=body id=body></div>
-    <div class=foot><svg width=12 height=12 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M12 2 4 6v6c0 5 3.5 8 8 10 4.5-2 8-5 8-10V6z"/></svg>Everything stays on this device &mdash; keys are written only to Nighty's local config.</div>
+    <div class=foot><svg width=12 height=12 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M12 2 4 6v6c0 5 3.5 8 8 10 4.5-2 8-5 8-10V6z"/></svg>Everything stays on this device - keys are written only to Nighty's local config.</div>
   </div>
 </div>
 <script>
 var LEAD=%s;var SKIP_LICENSE=%s;var MINSTEP=SKIP_LICENSE?1:0;
 var STEPS=[
- {eye:'Step 1 of 4',title:'Activate Nighty',lead:LEAD||'Enter your <b>Nighty license key</b>. Nighty needs it to start &mdash; without it the bot signs in but no commands work.',label:'License key',ph:'Paste your Nighty license key',help:'From your Nighty purchase (dashboard or order email).',check:null},
+ {eye:'Step 1 of 4',title:'Activate Nighty',lead:LEAD||'Enter your <b>Nighty license key</b>. Nighty needs it to start - without it the bot signs in but no commands work.',label:'License key',ph:'Paste your Nighty license key',help:'From your Nighty purchase (dashboard or order email).',check:null},
  {eye:'Step 2 of 4',title:'Sign in',lead:'Paste your <b>Discord account token</b>. This is the account Nighty runs as.',label:'Account token',ph:'Paste your Discord account token',help:'Token only, never your password. Sent straight to your local backend.',check:'/check_account'},
  {eye:'Step 3 of 4',title:'Connect your bot',lead:'Paste your <b>bot token</b>. It is verified and checked for the required intents before it is used.',label:'Bot token',ph:'Paste your bot token',help:'Developer Portal &rarr; your app &rarr; Bot &rarr; Reset Token. Enable Presence, Server Members and Message Content.',check:'/check_bot'}
 ];
@@ -1232,10 +1232,10 @@ function render(){
   if(el('back'))el('back').onclick=function(){vals[i]=inp.value;i--;reveal=false;render();};
   el('next').onclick=go;inp.addEventListener('keydown',function(e){if(e.key==='Enter')go();});
  }else{
-  el('body').innerHTML='<div class=scene><div class=eyebrow>Step 4 of 4</div><h1>Authorize the bot</h1><p class=lead>One-time Discord step. Authorize the companion bot, then confirm &mdash; Nighty will not start until it is linked to your account.</p>'
+  el('body').innerHTML='<div class=scene><div class=eyebrow>Step 4 of 4</div><h1>Authorize the bot</h1><p class=lead>One-time Discord step. Authorize the companion bot, then confirm - Nighty will not start until it is linked to your account.</p>'
    +'<a class="btn link" id=auth href="'+(authUrl||'#')+'" target=_blank rel=noopener>Authorize on Discord &#8599;</a>'
    +'<div class="callout warn"><div class=h><svg width=14 height=14 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Authorization required</div>Nighty refuses to start if the bot is not linked. Authorize first, then confirm below.</div>'
-   +'<div class=actions><button class="btn ghost" id=back>Back</button><button class="btn primary" id=fin>I\\'ve authorized &mdash; finish</button></div>'
+   +'<div class=actions><button class="btn ghost" id=back>Back</button><button class="btn primary" id=fin>I\\'ve authorized - finish</button></div>'
    +'<div class=status id=st><span class=dot></span><span id=msg>&nbsp;</span></div></div>';
   el('back').onclick=function(){i--;reveal=false;render();};
   el('fin').onclick=finish;
@@ -1248,7 +1248,7 @@ async function go(){
  if(!s.check){inp.classList.add('good');i++;reveal=false;render();return;}
  busy(btn,true,'Verifying&hellip;');setmsg('Checking with Discord&hellip;','busy');
  var j=await jpost(s.check,{token:v});busy(btn,false);
- if(!j){setmsg('Bridge not reachable &mdash; try again.','err');return;}
+ if(!j){setmsg('Bridge not reachable - try again.','err');return;}
  if(s.check==='/check_bot'){
   if(!j.valid){inp.classList.add('bad');setmsg(j.error||'Invalid bot token.','err');return;}
   if(!j.intents_ok){inp.classList.add('bad');setmsg('Some required intents are OFF.','err');
@@ -1260,10 +1260,10 @@ async function go(){
 async function finish(){
  var btn=el('fin');busy(btn,true,'Provisioning&hellip;');setmsg('Writing configuration and starting Nighty&hellip;','busy');
  var j=await jpost('/provision',{license:vals[0],account_token:vals[1],bot_token:vals[2]});
- if(!j){busy(btn,false);setmsg('Bridge not reachable &mdash; try again.','err');return;}
+ if(!j){busy(btn,false);setmsg('Bridge not reachable - try again.','err');return;}
  if(!j.ok){busy(btn,false);if(j.step==='oauth'&&j.authorize_url){authUrl=j.authorize_url;el('auth').href=authUrl;}setmsg(j.error||'Could not finish setup.','err');return;}
  setmsg('Starting Nighty and verifying the bot link (up to ~3 min)&hellip;','busy');
- var n=0;(function chk(){jget('/state').then(function(s){if(s&&s.mode==='main'&&s.ready){busy(btn,false);setmsg('Bot linked &mdash; loading panel&hellip;','ok');location.href='/';return;}if(s&&s.mode==='authorize'){busy(btn,false);setmsg('The bot is not authorized on the account &mdash; open Authorize on Discord, approve it, then finish again.','err');return;}if(++n>120){location.href='/';return;}setTimeout(chk,3000);});})();
+ var n=0;(function chk(){jget('/state').then(function(s){if(s&&s.mode==='main'&&s.ready){busy(btn,false);setmsg('Bot linked - loading panel&hellip;','ok');location.href='/';return;}if(s&&s.mode==='authorize'){busy(btn,false);setmsg('The bot is not authorized on the account - open Authorize on Discord, approve it, then finish again.','err');return;}if(++n>120){location.href='/';return;}setTimeout(chk,3000);});})();
 }
 render();
 </script></body></html>""" % (CSS, title, ("null" if first_lead is None else json.dumps(first_lead)),
@@ -1279,24 +1279,24 @@ def authorize_page(app_id=None):
              else "to a Discord server you are in")
     disabled = "" if url else "disabled"
     return ("""<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Nighty &mdash; Authorize</title><style>%s</style></head><body>
+<title>Nighty - Authorize</title><style>%s</style></head><body>
 <div class=shell>
   <div class=brand><div class=mark></div><div class=name>Nighty <span>&middot; Authorize</span></div></div>
   <div class=card><div class=body>
     <div class=eyebrow>Almost there</div><h1>Authorize the bot</h1>
-    <p class=lead>Nighty needs you to <b>authorize %s</b> %s before it can start. One-time Discord step &mdash; no password is handled here.</p>
+    <p class=lead>Nighty needs you to <b>authorize %s</b> %s before it can start. One-time Discord step - no password is handled here.</p>
     <a class="btn link" id=auth href="%s" target=_blank rel=noopener>Authorize on Discord &#8599;</a>
     <div class="callout warn"><div class=h><svg width=14 height=14 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Authorization required</div>Approve the bot on Discord, then press confirm below. Nighty will not start until it is linked.</div>
-    <button class="btn primary" id=go style="width:100%%;margin-top:14px" %s>I&#39;ve authorized &mdash; continue</button>
+    <button class="btn primary" id=go style="width:100%%;margin-top:14px" %s>I&#39;ve authorized - continue</button>
     <div class=status id=st><span class=dot id=dot></span><span id=msg>%s</span></div>
   </div>
   <div class=foot>Opens Discord&#39;s official authorization page for your application (id %s). The bridge never sees your Discord password.</div></div>
 </div>
 <script>%s
 var go=document.getElementById('go');
-go.onclick=async function(){go.disabled=true;set('Applying authorization &mdash; restarting Nighty (about 90 seconds)&hellip;','ok');
+go.onclick=async function(){go.disabled=true;set('Applying authorization - restarting Nighty (about 90 seconds)&hellip;','ok');
  await jpost('/recheck_auth',{});
- var tries=0;(function chk(){jtry('/state').then(function(s){if(s&&s.mode&&s.mode!=='authorize'&&s.mode!=='setup'){set('Authorized &mdash; starting Nighty&hellip;','ok');location.href='/';return;}if(++tries>80){set('Still waiting &mdash; if you authorized, reload in a moment.','err');go.disabled=false;return;}setTimeout(chk,3000);});})();};
+ var tries=0;(function chk(){jtry('/state').then(function(s){if(s&&s.mode&&s.mode!=='authorize'&&s.mode!=='setup'){set('Authorized - starting Nighty&hellip;','ok');location.href='/';return;}if(++tries>80){set('Still waiting - if you authorized, reload in a moment.','err');go.disabled=false;return;}setTimeout(chk,3000);});})();};
 </script></body></html>""" % (
         CSS, _html.escape(str(bot_name), quote=True), where, _html.escape(str(url or ""), quote=True), disabled,
         ("Authorize the bot, then continue." if url else
@@ -1307,17 +1307,17 @@ go.onclick=async function(){go.disabled=true;set('Applying authorization &mdash;
 def loading_page():
     """Polished 'waiting for backend' screen shown whenever the panel is not yet
     reachable (early boot, the stub/backend still starting). It polls /ready and
-    swaps itself for the real panel the moment the backend answers — so the user
+    swaps itself for the real panel the moment the backend answers - so the user
     never sees a bare white error page during startup."""
     return ("""<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Nighty &mdash; Starting</title><style>%s</style></head><body>
+<title>Nighty - Starting</title><style>%s</style></head><body>
 <div class=shell>
   <div class=brand style="justify-content:center"><div class=mark></div><div class=name>Nighty <span>&middot; Starting</span></div></div>
   <div class=card><div class="body center">
     <div class="spin big"></div>
     <p class=lead id=msg style="margin-top:18px">Waiting for the backend to load&hellip;</p>
   </div>
-  <div class=foot style="justify-content:center">First start can take a minute or two &mdash; this page continues on its own.</div></div>
+  <div class=foot style="justify-content:center">First start can take a minute or two - this page continues on its own.</div></div>
 </div>
 <script>
 // Advance as soon as a real screen exists: panel up (mode main + ready), or the
@@ -1332,7 +1332,7 @@ function advance(s){
 }
 function poll(){
   fetch('/state',{cache:'no-store'}).then(function(r){return r.json();}).then(function(s){
-    if(advance(s)){ msg.textContent='Ready — loading…'; location.replace('/'); return; }
+    if(advance(s)){ msg.textContent='Ready - loading…'; location.replace('/'); return; }
     n++; msg.textContent='Waiting for the backend to load… ('+(n*2)+'s)'; setTimeout(poll,2000);
   }).catch(function(){ n++; setTimeout(poll,2000); });
 }
@@ -1344,14 +1344,14 @@ def build_ui():
     try:
         s = get_state()
     except Exception:
-        # Stub/backend not reachable yet (early boot) — show the loading screen
+        # Stub/backend not reachable yet (early boot) - show the loading screen
         # instead of letting the exception surface as a blank error page.
         return loading_page()
     if s["mode"] == "setup":
         return setup_page()
     if s["mode"] == "authorize":
         return authorize_page(s.get("app_id"))
-    # mode == main but the native panel is not up yet — graceful loading screen.
+    # mode == main but the native panel is not up yet - graceful loading screen.
     return loading_page()
 
 
@@ -1447,7 +1447,7 @@ class H(BaseHTTPRequestHandler):
         keepalive. The previous version copied each direction on its own thread
         with Nagle left on; under an emulated backend that delayed the upgrade
         handshake enough that socket.io kept dropping and reconnecting (the
-        "Disconnected — Reconnecting…" loop in the Web UI)."""
+        "Disconnected - Reconnecting…" loop in the Web UI)."""
         try:
             up = socket.create_connection((WEBUI_HOST, WEBUI_PORT), timeout=WS_CONNECT_TIMEOUT)
         except Exception as e:
@@ -1458,7 +1458,7 @@ class H(BaseHTTPRequestHandler):
         for s in (up, client):
             try:
                 # Clear any inherited recv timeout (create_connection leaves a
-                # 10s one) — select() gates readiness, so a blocking recv must
+                # 10s one) - select() gates readiness, so a blocking recv must
                 # never time out and tear down an otherwise-healthy socket.
                 s.settimeout(None)
                 s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -1489,7 +1489,7 @@ class H(BaseHTTPRequestHandler):
         try:
             while True:
                 # 90s idle ceiling: engine.io pings every 25s, so a fully silent
-                # connection for 90s is dead — anything live keeps flowing.
+                # connection for 90s is dead - anything live keeps flowing.
                 r, _, x = select.select(socks, [], socks, WS_IDLE_TIMEOUT)
                 if x or not r:
                     break
@@ -1529,7 +1529,7 @@ class H(BaseHTTPRequestHandler):
                                "license is reused, so this starts at the account step."))
             # Authorization gate: if the box is onboarded but the bot is not
             # actually linked (and not locked), refuse to serve the native panel
-            # and force the authorize screen — Nighty would otherwise serve a
+            # and force the authorize screen - Nighty would otherwise serve a
             # non-working panel.
             if not api_path and panel_blocked():
                 if self.headers.get("Upgrade", "").lower() == "websocket":
@@ -1537,7 +1537,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(authorize_page())
             # Early setup (license / sign-in / bot token): the bridge owns the
             # onboarding UI. Never proxy the native panel here, even if a stale
-            # backend still has 8090 open — show our setup pages instead.
+            # backend still has 8090 open - show our setup pages instead.
             if not api_path and not setup_locked() and not _onboarded():
                 if self.headers.get("Upgrade", "").lower() == "websocket":
                     self.send_response(403); self.end_headers(); return
@@ -1590,7 +1590,7 @@ class H(BaseHTTPRequestHandler):
                                       504 if _is_timeout(e) else 502)
                 return self._send(data, "application/json")
             # Any other path while the panel is not up yet (e.g. an asset request)
-            # — show the loading screen, never a bare 404/white page.
+            # - show the loading screen, never a bare 404/white page.
             return self._send(loading_page())
         except Exception:
             return self._send(loading_page())
@@ -1611,7 +1611,7 @@ class H(BaseHTTPRequestHandler):
             # config. They are used solely by the bridge's own setup wizard and the
             # add-account flow. Once the box is locked into the working state the
             # LAN client talks to the native panel (reverse-proxied) and never calls
-            # them, so we keep them closed then — the loopback stub is never
+            # them, so we keep them closed then - the loopback stub is never
             # reachable from the LAN in normal operation. This changes nothing a
             # user sees: a locked box's legitimate traffic does not hit these paths.
             _parsed_path = urllib.parse.urlparse(self.path).path
@@ -1671,7 +1671,7 @@ class H(BaseHTTPRequestHandler):
                         return self._send(data, "application/json")
                 except urllib.error.HTTPError as e:
                     # The stub returns a JSON body with the *real* error and
-                    # traceback on 4xx/5xx — log it (so it lands in the bridge
+                    # traceback on 4xx/5xx - log it (so it lands in the bridge
                     # log) and forward it verbatim instead of masking it behind
                     # a generic "HTTPError 500". Identical repeated errors are
                     # rate-limited so a failing loop cannot flood the log.
