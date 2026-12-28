@@ -19,7 +19,7 @@ stale or empty environment — e.g. after a configuration reset, or detached fro
 run.sh — so we never silently fall back to a hardcoded default while a `.env`
 exists.
 """
-import os, sys, json, glob, shutil, time
+import os, sys, json, glob, shutil, time, filecmp, stat, tempfile
 import urllib.request
 
 
@@ -104,6 +104,26 @@ def _load(path):
         return None
 
 
+_SENSITIVE_NAMES = {"web_config.json", "nighty.config", "nighty.config.bak"}
+
+
+def _atomic_copy(src, dst, mode=None):
+    dst_dir = os.path.dirname(os.path.abspath(dst))
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", dir=dst_dir)
+    try:
+        with os.fdopen(fd, "wb") as out_f, open(src, "rb") as in_f:
+            shutil.copyfileobj(in_f, out_f)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _save(path, obj):
     # Nighty reads these files with the process default encoding — cp1252 under
     # Wine, exactly as on Windows. Any raw non-ASCII byte we write here (e.g. an
@@ -111,10 +131,20 @@ def _save(path, obj):
     # read raise UnicodeDecodeError('charmap', …) and return HTTP 500 on save.
     # So we escape non-ASCII (ensure_ascii=True), matching how Nighty itself
     # writes the file and keeping it pure-ASCII and round-trippable.
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=4, ensure_ascii=True)
-    os.replace(tmp, path)
+    dst_dir = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", dir=dst_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=4, ensure_ascii=True)
+        if os.path.basename(path) in _SENSITIVE_NAMES:
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _has_non_ascii(path):
@@ -147,7 +177,7 @@ def _disable_bools(node):
 def enforce_notifications(appdata):
     path = os.path.join(appdata, "data", "notifications.json")
     d = _load(path)
-    if d is None:
+    if not isinstance(d, dict):
         return "skip (missing)"
     changed = False
     for group in ("toast", "sound"):
@@ -167,7 +197,7 @@ def _backup_differs_from_source(source_path, backup_path):
     try:
         if not os.path.exists(backup_path):
             return True
-        return os.path.getsize(backup_path) != os.path.getsize(source_path)
+        return not filecmp.cmp(source_path, backup_path, shallow=False)
     except OSError:
         return True
 
@@ -178,13 +208,13 @@ def enforce_web(appdata):
     # web_config.json — credentials, host, port
     wc_path = os.path.join(appdata, "web_config.json")
     wc = _load(wc_path)
-    if wc is None:
+    if not isinstance(wc, dict):
         wc = {}
     desired = {
         "username": env("WEBUI_USERNAME", "admin"),
         "password": env("WEBUI_PASSWORD", ""),
         "host": env("WEBUI_HOST", "127.0.0.1"),
-        "port": int(env("WEBUI_PORT", "8090")),
+        "port": int(env("WEBUI_PORT") or "8090"),
     }
     chg = False
     for k, v in desired.items():
@@ -202,7 +232,7 @@ def enforce_web(appdata):
     # nighty.config — web must stay true (hard enforcement + auto-recovery from .bak)
     nc_path = os.path.join(appdata, "nighty.config")
     nc = _load(nc_path)
-    if nc is None or not os.path.exists(nc_path) or os.path.getsize(nc_path) == 0:
+    if not isinstance(nc, dict) or not os.path.exists(nc_path) or os.path.getsize(nc_path) == 0:
         bak_pattern = os.path.join(appdata, "nighty.config.bak*")
         baks = sorted(glob.glob(bak_pattern), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
         restored = False
@@ -210,7 +240,7 @@ def enforce_web(appdata):
             d = _load(b)
             if isinstance(d, dict) and d.get("web") is not None:
                 try:
-                    shutil.copyfile(b, nc_path)
+                    _atomic_copy(b, nc_path, mode=0o600)
                     nc = d
                     msgs.append("nighty.config auto-restored from backup")
                     restored = True
@@ -240,7 +270,7 @@ def enforce_web(appdata):
         backup_path = os.path.join(appdata, "nighty.config.bak")
         if _backup_differs_from_source(nc_path, backup_path):
             try:
-                shutil.copyfile(nc_path, backup_path)
+                _atomic_copy(nc_path, backup_path, mode=0o600)
             except Exception:
                 pass
 
@@ -254,6 +284,8 @@ def _active_profile_is_rpc(d):
     Custom-status rotators (text/emoji only) do not fetch those assets and are
     safe to auto-run. `d` is either profile.json or the getUserProfiles result —
     both carry {active_profile, profiles}."""
+    if env("NIGHTY_RPC_GUARD", "auto").lower() in ("off", "0", "false"):
+        return False
     active = d.get("active_profile")
     for p in d.get("profiles", []) or []:
         if isinstance(p, dict) and active in p:
@@ -296,7 +328,13 @@ def enforce_safe_presence(appdata):
 def _stub_call(method, args=(), api=0, timeout=8):
     """Invoke a Nighty MainApi method through the loopback stub control server.
     Returns the parsed JSON reply, or None on any failure."""
-    port = env("NIGHTY_STUB_PORT") or env("STUB_PORT", "8765")
+    raw_port = env("NIGHTY_STUB_PORT") or env("STUB_PORT", "8765")
+    try:
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            return None
+    except (TypeError, ValueError):
+        return None
     try:
         timeout = float(os.environ.get("ENFORCE_STUB_TIMEOUT", str(timeout)))
     except Exception:
@@ -409,14 +447,24 @@ def prefetch_sounds(appdata):
         try:
             req = urllib.request.Request("%s/%s" % (SOUND_BASE, name),
                                          headers={"User-Agent": _BROWSER_UA})
+            max_sound_bytes = 5 * 1024 * 1024
             with urllib.request.urlopen(req, timeout=20) as r:
-                data = r.read()
-            if not data:
-                raise ValueError("empty body")
-            tmp = path + ".tmp"
-            with open(tmp, "wb") as f:
-                f.write(data)
-            os.replace(tmp, path)
+                data = r.read(max_sound_bytes + 1)
+            if not data or len(data) > max_sound_bytes:
+                raise ValueError("invalid sound size")
+            if not (data.startswith((b"RIFF", b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"))):
+                raise ValueError("unexpected audio header")
+            fd, tmp = tempfile.mkstemp(prefix=".tmp_", dir=dest)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
             fetched.append(name)
         except Exception as e:
             failed.append("%s (%s)" % (name, e))
@@ -428,7 +476,7 @@ def prefetch_sounds(appdata):
         try:
             if os.path.exists(target_path) and os.path.getsize(target_path) > 100:
                 if not os.path.exists(alias_path) or os.path.getsize(alias_path) <= 100:
-                    shutil.copyfile(target_path, alias_path)
+                    _atomic_copy(target_path, alias_path)
                     fetched.append(alias_name)
         except Exception as e:
             failed.append("alias %s (%s)" % (alias_name, e))
@@ -485,6 +533,8 @@ def sanitize_all_json_encodings(appdata):
         for f in files:
             if f.endswith(".json") or f.endswith(".config"):
                 full_path = os.path.join(root, f)
+                if os.path.islink(full_path):
+                    continue
                 if _has_non_ascii(full_path):
                     d = _load(full_path)
                     if d is not None:
@@ -594,6 +644,8 @@ def rotate_and_clean_logs(appdata):
             for f in os.listdir(sdir):
                 if f.endswith(".log") and f not in mirrored_names:
                     p = os.path.join(sdir, f)
+                    if os.path.islink(p):
+                        continue
                     try:
                         sz = os.path.getsize(p)
                         if sz > max_bytes:
@@ -616,8 +668,10 @@ def rotate_and_clean_logs(appdata):
                 if item.startswith("_MEI"):
                     full = os.path.join(tmp_dir, item)
                     try:
-                        mtime = os.path.getmtime(full)
-                        if (time.time() - mtime) > 1800 and not _is_mei_in_use(item):
+                        st = os.lstat(full)
+                        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                            continue
+                        if (time.time() - st.st_mtime) > 1800 and not _is_mei_in_use(item):
                             shutil.rmtree(full, ignore_errors=True)
                             mei_cleaned += 1
                     except Exception:

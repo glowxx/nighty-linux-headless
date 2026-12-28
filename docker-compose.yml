@@ -10,8 +10,12 @@ services:
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "8088:8088"
+      - "${WEBUI_BIND_ADDR:-0.0.0.0}:8088:8088"
     environment:
       TZ: "${TZ:-UTC}"
       PUID: "${PUID:-1000}"
@@ -29,7 +33,7 @@ services:
       driver: "json-file"
       options:
         max-size: "${NIGHTY_LOG_MAX_SIZE:-10m}"
-        max-file: "1"
+        max-file: "3"
     volumes:
       # Mount your Nighty.exe (read-only)
       - ./Nighty.exe:/app/Nighty.exe:ro

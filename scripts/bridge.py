@@ -16,7 +16,7 @@ All hosts/ports/credentials come from the environment (see .env.example).
 Nothing is hardcoded; no secrets live in this file.
 """
 import os, json, ssl, time, base64, select, socket, urllib.request, urllib.error, urllib.parse
-import sys, threading
+import sys, threading, html as _html, signal, tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
@@ -82,6 +82,59 @@ _web_up_lock = threading.Lock()
 _log_lock = threading.Lock()
 _log_state = {}
 
+
+
+def _atomic_write_json(path, obj, mode=0o600):
+    dst_dir = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", dir=dst_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=4, ensure_ascii=True)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _kill_nighty_stub():
+    """Send SIGTERM to any Nighty_stub process owned by current UID (no pkill needed)."""
+    my_uid = os.getuid()
+    my_pid = os.getpid()
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid == my_pid:
+                continue
+            try:
+                if os.stat(f"/proc/{pid}").st_uid != my_uid:
+                    continue
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmd = f.read()
+                if b"Nighty_stub" in cmd:
+                    os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_PROXY_OPENER = urllib.request.build_opener(_NoRedirect)
 
 def _stderr(msg):
     try:
@@ -401,13 +454,12 @@ def _write_auth_license(key):
     d = {}
     if os.path.exists(p):
         try:
-            d = json.load(open(p, encoding="utf-8")) or {}
+            with open(p, encoding="utf-8") as f:
+                d = json.load(f) or {}
         except Exception:
             d = {}
     d["license"] = key
-    tmp = p + ".tmp"
-    json.dump(d, open(tmp, "w", encoding="utf-8"), indent=4, ensure_ascii=True)
-    os.replace(tmp, p)
+    _atomic_write_json(p, d, 0o600)
     return True
 
 
@@ -443,17 +495,14 @@ def _write_login(username, account_token, app_id, bot_token, make_active=True):
     }
     d["logins"] = logins
     d["web"] = True
-    tmp = cfg + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=4, ensure_ascii=True)
-    os.replace(tmp, cfg)
+    _atomic_write_json(cfg, d, 0o600)
     return True
 
 
 def _restart_backend():
     """Bounce Nighty's backend; run.sh's loop relaunches it in ~3s."""
     try:
-        os.system("pkill -f '[N]ighty_stub'")
+        _kill_nighty_stub()
     except Exception:
         pass
 
@@ -821,12 +870,13 @@ def save_license(key):
         try:
             d = {}
             if os.path.exists(p):
-                try: d = json.load(open(p, encoding="utf-8")) or {}
-                except Exception: d = {}
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        d = json.load(f) or {}
+                except Exception:
+                    d = {}
             d["license"] = key
-            tmp = p + ".tmp"
-            json.dump(d, open(tmp, "w", encoding="utf-8"), indent=4, ensure_ascii=True)
-            os.replace(tmp, p)
+            _atomic_write_json(p, d, 0o600)
         except Exception as e:
             return {"ok": False, "error": "Could not save the license: %r" % (e,)}
     if not license_set():
@@ -838,7 +888,7 @@ def save_license(key):
     # account is active, so the selfbot does not auto-start and race the rest of
     # onboarding — sign-in + bot then run on a freshly-licensed backend.
     try:
-        os.system("pkill -f '[N]ighty_stub'")
+        _kill_nighty_stub()
     except Exception:
         pass
     return {"ok": True, "restarting": True}
@@ -1167,7 +1217,7 @@ async function jpost(p,b){try{var r=await fetch(p,{method:'POST',cache:'no-store
 async function jget(p){try{var r=await fetch(p,{cache:'no-store'});var t=await r.text();try{return JSON.parse(t);}catch(e){return null;}}catch(e){return null;}}
 function segs(){var s=el('steps').children;for(var k=0;k<4;k++)s[k].className='seg'+(k<i?' done':k===i?' active':'');}
 var EYE='<svg width=17 height=17 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx=12 cy=12 r=3/></svg>';
-function setmsg(t,c){var st=el('st');if(!st)return;st.className='status'+(c?' '+c:'');el('msg').innerHTML=t||'&nbsp;';}
+function setmsg(t,c){var st=el('st');if(!st)return;st.className='status'+(c?' '+c:'');el('msg').textContent=t||'\u00a0';}
 function busy(b,on,label){b.disabled=on;if(on){if(!b.dataset.t)b.dataset.t=b.innerHTML;b.innerHTML='<span class=spin></span>'+(label||'Working&hellip;');}else if(b.dataset.t){b.innerHTML=b.dataset.t;b.dataset.t='';}}
 function render(){
  segs();
@@ -1248,10 +1298,10 @@ go.onclick=async function(){go.disabled=true;set('Applying authorization &mdash;
  await jpost('/recheck_auth',{});
  var tries=0;(function chk(){jtry('/state').then(function(s){if(s&&s.mode&&s.mode!=='authorize'&&s.mode!=='setup'){set('Authorized &mdash; starting Nighty&hellip;','ok');location.href='/';return;}if(++tries>80){set('Still waiting &mdash; if you authorized, reload in a moment.','err');go.disabled=false;return;}setTimeout(chk,3000);});})();};
 </script></body></html>""" % (
-        CSS, bot_name, where, url, disabled,
+        CSS, _html.escape(str(bot_name), quote=True), where, _html.escape(str(url or ""), quote=True), disabled,
         ("Authorize the bot, then continue." if url else
          "Could not build the authorization link - reload after the bot is ready."),
-        info.get("app_id") or app_id or "?", COMMON_JS)).encode("utf-8")
+        _html.escape(str(info.get("app_id") or app_id or "?"), quote=True), COMMON_JS)).encode("utf-8")
 
 
 def loading_page():
@@ -1316,41 +1366,60 @@ class H(BaseHTTPRequestHandler):
             body = body.encode("utf-8", "replace")
         try:
             self.send_response(code); self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         except Exception as e:
             self.close_connection = True
             _log_rl("client-write", "bridge client disconnected (%s)" % type(e).__name__)
 
+    def _origin_ok(self):
+        orig = self.headers.get("Origin")
+        if not orig:
+            return True
+        host = (self.headers.get("Host") or "").strip().lower()
+        try:
+            ohost = (urllib.parse.urlparse(orig).netloc or "").strip().lower()
+        except Exception:
+            return False
+        return bool(host and ohost == host)
+
     def _proxy(self, method, body=None):
+        if not self.path.startswith("/") or any(c in self.path for c in ("\r", "\n", " ")):
+            return self._send("bad request path", code=400)
         url = WEBPANEL + self.path
         hdrs = {k: v for k, v in self.headers.items()
-                if k.lower() not in ("host", "content-length", "connection", "accept-encoding", "keep-alive")}
+                if k.lower() not in ("host", "content-length", "connection", "accept-encoding", "keep-alive")
+                and "\r" not in k and "\n" not in k and "\r" not in v and "\n" not in v}
         hdrs["Accept-Encoding"] = "identity"
-        req = urllib.request.Request(url, data=(body if method == "POST" else None), method=method, headers=hdrs)
+        send_body = body if method in ("POST", "PUT", "PATCH", "DELETE") and body is not None else None
+        req = urllib.request.Request(url, data=send_body, method=method, headers=hdrs)
         try:
-            resp = urllib.request.urlopen(req, timeout=PROXY_TIMEOUT)
+            resp = _PROXY_OPENER.open(req, timeout=PROXY_TIMEOUT)
         except urllib.error.HTTPError as e:
             try:
                 data = _read_limited(e, PROXY_MAX_BYTES)
                 status = e.code; rh = e.headers
             except Exception as err:
                 _log_rl("proxy-error", "panel proxy error: %r" % (err,))
-                return self._send("panel proxy error: %r" % (err,), code=502)
+                return self._send("panel proxy error", code=502)
             finally:
                 try: e.close()
                 except Exception: pass
         except Exception as e:
             _log_rl("proxy-error", "panel proxy error: %r" % (e,))
-            return self._send("panel proxy error: %r" % (e,), code=502)
+            return self._send("panel proxy error", code=502)
         else:
             try:
                 data = _read_limited(resp, PROXY_MAX_BYTES)
                 status = resp.status; rh = resp.headers
             except Exception as e:
                 _log_rl("proxy-error", "panel proxy error: %r" % (e,))
-                return self._send("panel proxy error: %r" % (e,), code=502)
+                return self._send("panel proxy error", code=502)
             finally:
                 try: resp.close()
                 except Exception: pass
@@ -1396,15 +1465,25 @@ class H(BaseHTTPRequestHandler):
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             except Exception:
                 pass
-        # Replay the client's upgrade request verbatim to the upstream.
-        req = "%s %s %s\r\n" % (self.command, self.path, self.request_version)
+        if not self._origin_ok() or not self.path.startswith("/") or any(c in self.path for c in ("\r", "\n", " ")):
+            up.close()
+            return self._send("forbidden", code=403)
+        ws_allow = ("upgrade", "connection", "cookie", "origin", "user-agent")
+        req = "%s %s HTTP/1.1\r\nHost: %s:%d\r\n" % (self.command, self.path, WEBUI_HOST, WEBUI_PORT)
         for k, v in self.headers.items():
-            req += "%s: %s\r\n" % (k, v)
+            kl = k.lower()
+            if (kl in ws_allow or kl.startswith("sec-websocket-")) and "\r" not in k and "\n" not in k and "\r" not in v and "\n" not in v:
+                req += "%s: %s\r\n" % (k, v)
         req += "\r\n"
         try:
             up.sendall(req.encode("latin-1", "replace"))
+            if hasattr(self.rfile, "peek"):
+                buffered = self.rfile.peek()
+                if buffered:
+                    up.sendall(self.rfile.read(len(buffered)))
         except Exception as e:
-            up.close(); return self._send("ws send error: %r" % (e,), code=502)
+            _log_rl("ws-send", "ws send error: %r" % (e,))
+            up.close(); return self._send("ws upstream error", code=502)
 
         socks = [client, up]
         try:
@@ -1436,7 +1515,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            api_path = self.path.startswith(("/state", "/events", "/ready", "/healthz"))
+            _parsed_path = urllib.parse.urlparse(self.path).path
+            api_path = _parsed_path in ("/state", "/events", "/ready", "/healthz")
             # Add-another-account mode (set by add_account.sh): re-serve the setup
             # wizard, retitled, even though the box is already onboarded/locked, so
             # a second account can be provisioned. Takes priority over the panel.
@@ -1480,13 +1560,17 @@ class H(BaseHTTPRequestHandler):
                 return self._send(json.dumps(resp), "application/json", code=200 if up else 503)
             if self.path == "/" or self.path.startswith("/ui"):
                 return self._send(build_ui())
-            if self.path.startswith("/state"):
+            if _parsed_path == "/state":
+                if setup_locked() and not add_account_active():
+                    return self._send("not found", code=404)
                 try:
                     return self._send(json.dumps(get_state()), "application/json")
                 except Exception:
                     return self._send(json.dumps({"mode": "loading", "locked": setup_locked(),
                                                   "ready": bool(web_up())}), "application/json")
-            if self.path.startswith("/events"):
+            if _parsed_path == "/events":
+                if setup_locked() and not add_account_active():
+                    return self._send("not found", code=404)
                 q = urllib.parse.urlparse(self.path).query
                 try:
                     with urllib.request.urlopen(STUB + "/bridge/events?" + q, timeout=STUB_GET_TIMEOUT) as r:
@@ -1530,10 +1614,12 @@ class H(BaseHTTPRequestHandler):
             # them, so we keep them closed then — the loopback stub is never
             # reachable from the LAN in normal operation. This changes nothing a
             # user sees: a locked box's legitimate traffic does not hit these paths.
-            if self.path.startswith(("/recheck_auth", "/check_account", "/check_bot",
-                                     "/provision", "/rpc")) \
-                    and setup_locked() and not add_account_active():
-                return self._send("not found", code=404)
+            _parsed_path = urllib.parse.urlparse(self.path).path
+            if _parsed_path in ("/recheck_auth", "/check_account", "/check_bot", "/provision", "/rpc"):
+                if setup_locked() and not add_account_active():
+                    return self._send("not found", code=404)
+                if not self._origin_ok():
+                    return self._send(json.dumps({"ok": False, "error": "origin mismatch"}), "application/json", code=403)
             if self.path.startswith("/recheck_auth"):
                 # Authorization backstop: the user confirms they authorized the
                 # bot. Lock the setup as complete so the authorize screen never
@@ -1542,7 +1628,7 @@ class H(BaseHTTPRequestHandler):
                 if _onboarded():
                     _set_lock()
                 try:
-                    os.system("pkill -f '[N]ighty_stub'")
+                    _kill_nighty_stub()
                 except Exception:
                     pass
                 return self._send(json.dumps({"ok": True, "restarting": True}), "application/json")
@@ -1609,6 +1695,24 @@ class H(BaseHTTPRequestHandler):
             return self._send("not found", code=404)
         except Exception as e:
             return self._send(json.dumps({"ok": False, "error": repr(e)}), "application/json", 500)
+
+    def _proxy_other(self, method):
+        try:
+            ln = int(self.headers.get("Content-Length", 0) or 0)
+            if ln < 0 or ln > BRIDGE_MAX_REQUEST_BYTES:
+                return self._send("bad content length", code=400 if ln < 0 else 413)
+            body = self.rfile.read(ln) if ln else None
+            if web_up() and not panel_blocked() and not add_account_active():
+                return self._proxy(method, body)
+            return self._send("not found", code=404)
+        except Exception:
+            return self._send("proxy error", code=500)
+
+    def do_PUT(self): return self._proxy_other("PUT")
+    def do_DELETE(self): return self._proxy_other("DELETE")
+    def do_PATCH(self): return self._proxy_other("PATCH")
+    def do_HEAD(self): return self._proxy_other("HEAD")
+    def do_OPTIONS(self): return self._proxy_other("OPTIONS")
 
 
 class _BoundedBridgeServer(ThreadingHTTPServer):

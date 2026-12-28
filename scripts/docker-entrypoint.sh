@@ -5,6 +5,7 @@ load_secret() {
     local name="$1" file="$2" value="${!1:-}"
     if [ -z "$value" ] && [ -r "$file" ]; then
         IFS= read -r value < "$file" || true
+        value="${value%$'\r'}"
     fi
     [ -n "$value" ] || {
         echo "ERROR: $name is missing. Run: bash scripts/docker-start.sh" >&2
@@ -23,8 +24,8 @@ case "$WEBUI_PASSWORD" in
         exit 2
         ;;
 esac
-if [ "${#WEBUI_PASSWORD}" -lt 8 ]; then
-    echo "ERROR: WEBUI_PASSWORD must contain at least 8 characters." >&2
+if [ "${#WEBUI_PASSWORD}" -lt 8 ] || ! [[ "$WEBUI_PASSWORD" =~ [^[:space:]] ]]; then
+    echo "ERROR: WEBUI_PASSWORD must contain at least 8 non-whitespace characters." >&2
     exit 2
 fi
 
@@ -50,15 +51,15 @@ if [ ! -f "$NIGHTY_EXE" ]; then
     exit 1
 fi
 
-
-
 echo "=== Running pre-flight setup (install.sh) ==="
-# install.sh handles missing deps, repacking, and /etc/hosts modifications.
-# It automatically uses sudo when necessary (e.g. for /etc/hosts).
 bash scripts/install.sh
 
 # Ensure backend dist extension directories exist and are writable
-mkdir -p /app/dist/ws_extensions "$NIGHTY_HOME/dist/ws_extensions" 2>/dev/null || true
+if [ ! -w /app/dist ]; then
+    echo "WARN: /app/dist is not writable by UID $(id -u). Fix on host: sudo chown -R 1000:1000 ./data/dist" >&2
+else
+    mkdir -p /app/dist/ws_extensions "$NIGHTY_HOME/dist/ws_extensions"
+fi
 
 echo "=== Setup complete, starting orchestrator ==="
 exec bash scripts/run.sh once

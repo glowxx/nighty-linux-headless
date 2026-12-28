@@ -33,7 +33,8 @@ MARKER="$APPDATA/.add_account"
 CONFIG="$APPDATA/nighty.config"
 
 cleanup() { rm -f "$MARKER" 2>/dev/null || true; }
-trap 'echo; echo "[add-account] cancelled — the normal panel is restored."; cleanup; exit 130' INT TERM
+trap cleanup EXIT
+trap 'echo; echo "[add-account] cancelled — the normal panel is restored."; cleanup; exit 130' HUP INT TERM
 
 accounts() {
   python3 - "$CONFIG" <<'PY' 2>/dev/null || echo "?"

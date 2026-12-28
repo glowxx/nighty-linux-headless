@@ -56,6 +56,7 @@ find_appdata() {
 
 stop_stack() {
   # Patterns are specific to our invocations so they can't match this script.
+  pkill -f "scripts/run.sh"         2>/dev/null || true
   pkill -f "scripts/bridge.py"      2>/dev/null || true
   pkill -f "scripts/webui_guard"    2>/dev/null || true
   pkill -f "scripts/enforce_config" 2>/dev/null || true
@@ -178,8 +179,8 @@ reset_config_bare_metal() {
 
   if [ -n "$AD" ] && [ -d "$AD" ]; then
     info "Clearing config + authorization state…"
-    rm -f "$AD/auth.json" "$AD/nighty.config" "$AD/.setup_locked"
-    rm -f "$AD"/auth.json.bak.* "$AD"/nighty.config.bak.* 2>/dev/null || true
+    rm -f "$AD/auth.json" "$AD/nighty.config" "$AD/nighty.config.bak" "$AD/.setup_locked" "$AD/.provision_verify" "$AD/.add_account"
+    rm -f "$AD"/auth.json.bak* "$AD"/nighty.config.bak* 2>/dev/null || true
     ok "removed license, tokens and the lockdown marker"
   else
     warn "could not find Nighty's config dir under $WINEPREFIX"
@@ -236,8 +237,8 @@ reset_config_docker() {
 
   if [ -n "$AD" ] && [ -d "$AD" ]; then
     info "Clearing config + authorization state…"
-    rm -f "$AD/auth.json" "$AD/nighty.config" "$AD/.setup_locked"
-    rm -f "$AD"/auth.json.bak.* "$AD"/nighty.config.bak.* 2>/dev/null || true
+    rm -f "$AD/auth.json" "$AD/nighty.config" "$AD/nighty.config.bak" "$AD/.setup_locked" "$AD/.provision_verify" "$AD/.add_account"
+    rm -f "$AD"/auth.json.bak* "$AD"/nighty.config.bak* 2>/dev/null || true
     ok "removed license, tokens and the lockdown marker"
   else
     warn "could not find Nighty's config dir under $HERE/data/nighty/prefix"

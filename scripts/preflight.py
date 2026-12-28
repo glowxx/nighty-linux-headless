@@ -46,15 +46,15 @@ WINE_NATIVE_LIBS = (
 
 TOKEN_RE_RAW = re.compile(r"\b([A-Za-z0-9_-]{24,32}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{20,45})\b")
 MFA_RE_RAW = re.compile(r"\b(mfa\.[A-Za-z0-9_-]{40,})\b")
-KEY_VALUE_TOKEN = re.compile(r"""(["']?(?:token|license|password|secret|auth)["']?\s*[:=]\s*["']?)([^"'\r\n\s]{6,})(["']?)""", re.IGNORECASE)
+KEY_VALUE_TOKEN = re.compile(r"""(["']?(?:token|license|password|secret|auth|api_key|authorization|cookie|set-cookie)["']?\s*[:=]\s*["']?(?:(?:Bearer|Bot)\s+)?)([^"'\r\n;]{6,})(["']?)""", re.IGNORECASE)
 
 
 def redact_secrets(text: str) -> str:
     """Mask tokens, license keys, and secrets from diagnostic outputs."""
     if not text:
         return ""
-    text = TOKEN_RE_RAW.sub(lambda m: m.group(1)[:6] + "...REDACTED..." + m.group(1)[-4:], text)
-    text = MFA_RE_RAW.sub(lambda m: m.group(1)[:8] + "...REDACTED..." + m.group(1)[-4:], text)
+    text = TOKEN_RE_RAW.sub("***REDACTED_TOKEN***", text)
+    text = MFA_RE_RAW.sub("***REDACTED_MFA***", text)
     text = KEY_VALUE_TOKEN.sub(r"\1***REDACTED***\3", text)
     return text
 

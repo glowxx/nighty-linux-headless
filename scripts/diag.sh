@@ -5,6 +5,8 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$HERE/scripts/env_file.sh"
+nighty_load_env_file "$HERE/.env"
 DIAG_DIR="${NIGHTY_DIAG_DIR:-$HERE/diagnostics}"
 
 python3 "$HERE/scripts/preflight.py" report --diag-dir "$DIAG_DIR"

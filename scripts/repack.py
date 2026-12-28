@@ -346,10 +346,14 @@ def _start_ctl():
             if not isinstance(req, dict):
                 return self._send({"ok":False,"error":"bad json object"},400)
             idx=req.get("api",0); method=req.get("method"); args=req.get("args",[]) or []; kwargs=req.get("kwargs",{}) or {}
+            if not isinstance(method, str) or not method or method.startswith("_"):
+                return self._send({"ok":False,"error":"invalid method"},400)
             try:
                 obj=_JS_API[idx]; fn=getattr(obj, method)
-            except Exception as e:
-                return self._send({"ok":False,"error":"lookup %r"%(e,)},400)
+                if not callable(fn):
+                    return self._send({"ok":False,"error":"not callable"},400)
+            except Exception:
+                return self._send({"ok":False,"error":"method lookup failed"},400)
             if req.get("async"):
                 # Non-blocking HTTP must not mean a different asyncio owner thread.
                 # Reserve queue room for synchronous RPC so an async flood cannot
@@ -378,7 +382,8 @@ def _start_ctl():
             wait_s = max(0.1, min(wait_s, _RPC_WAIT))
             if done.wait(wait_s):
                 if 'exc' in box:
-                    return self._send({"ok":False,"error":repr(box['exc']),"tb":box.get('tb','')},500)
+                    _log("CTL rpc error:", repr(box['exc']), box.get('tb',''))
+                    return self._send({"ok":False,"error":type(box['exc']).__name__},500)
                 return self._send({"ok":True,"method":method,"result":box['result']})
             else:
                 return self._send({"ok":True,"running":True,"method":method,"note":"still running on main thread"})
@@ -499,7 +504,7 @@ def main():
         sys.exit("ERROR: PyInstaller CArchive cookie not found — is this a Nighty one-file exe?")
     mg, lenpkg, tocpos, toclen, pyvers = struct.unpack("!8sIIII", data[ci:ci+24])
     pylib_field = data[ci+24:ci+24+64]
-    ps = total - lenpkg
+    ps = (ci + 88) - lenpkg
     toc = data[ps+tocpos:ps+tocpos+toclen]
     ENTRY = struct.Struct("!IIIIBc")
     entries = []

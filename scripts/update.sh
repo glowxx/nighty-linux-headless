@@ -54,7 +54,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
   # Fallback for users who uploaded via ZIP (no .git folder)
   info "Not a git repository. Fetching latest release via tarball..."
-  if ! curl -sL https://github.com/glowxx/nighty-linux-headless/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1; then
+  if ! curl -fsSL https://github.com/glowxx/nighty-linux-headless/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1; then
     warn "Failed to download updates. Check your network."
     exit 1
   fi
@@ -64,7 +64,7 @@ ok "Repository updated to latest version"
 
 # Determine deployment type
 is_docker=0
-if need docker && [ -f "$HERE/docker-compose.yml" ]; then
+if need docker && [ -f "$HERE/docker-compose.yml" ] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx nighty; then
   is_docker=1
 fi
 
@@ -77,7 +77,10 @@ if [ "$is_docker" -eq 1 ]; then
   fi
 else
   info "Detected Bare Metal deployment. Re-running installer for new dependencies..."
-  bash scripts/install.sh
+  if ! bash scripts/install.sh; then
+    warn "install.sh failed — aborting restart."
+    exit 1
+  fi
   
   info "Restarting Nighty service..."
   if need systemctl && systemctl is-active --quiet nighty.service; then

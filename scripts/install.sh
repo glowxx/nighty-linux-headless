@@ -96,6 +96,7 @@ fi
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
   if need sudo; then SUDO="sudo"
+  elif [ -f /.dockerenv ]; then : # running rootless inside Docker; system deps are baked into the image
   else die "Not running as root and 'sudo' is not installed. Re-run as root, or install sudo first."; fi
 fi
 

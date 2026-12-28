@@ -1158,7 +1158,7 @@ run_stack() {
     return 1
   fi
   _STACK_STARTED=1
-  Xvfb ":$DISPLAY_NUM" -screen 0 1366x768x24 -nolisten tcp >"$DIAG_DIR/xvfb.log" 2>&1 &
+  Xvfb ":$DISPLAY_NUM" -screen 0 1366x768x24 -nolisten tcp >>"$DIAG_DIR/xvfb.log" 2>&1 9>&- &
   XVFB_PID=$!
   xvfb_waited=0
   while [ "$xvfb_waited" -lt "$XVFB_TIMEOUT" ]; do
@@ -1180,22 +1180,19 @@ run_stack() {
     return 1
   fi
 
-  # Continuous Web UI hard-enforcement.
+  # Continuous Web UI hard-enforcement (FD 9 closed).
   if [ "$ENFORCE_WEBUI" = "1" ]; then
-    python3 "$HERE/scripts/webui_guard.py" >>"$NIGHTY_DIAG_DIR/guard.log" 2>&1 &
+    python3 "$HERE/scripts/webui_guard.py" >>"$NIGHTY_DIAG_DIR/guard.log" 2>&1 9>&- &
     GUARD_PID=$!
   fi
 
-  # Web UI bridge — kept alive in its own loop.
-  run_bridge_loop &
+  # Web UI bridge — kept alive in its own loop (FD 9 closed).
+  run_bridge_loop 9>&- &
   BRIDGE_LOOP_PID=$!
   log "Web UI bridge up — open  http://<this-host-ip>:$BRIDGE_PORT/"
 
-  # Backend — relaunch forever (covers a UI-triggered restart/close). A
-  # watchdog kills and retries if the stub control server never answers
-  # within BOOT_TIMEOUT — some Wine builds stall during first-prefix init
-  # with no error, well before Nighty's own code would ever hang or crash.
-  run_backend_loop &
+  # Backend — relaunch forever (covers a UI-triggered restart/close, FD 9 closed).
+  run_backend_loop 9>&- &
   BACKEND_LOOP_PID=$!
 
   wait

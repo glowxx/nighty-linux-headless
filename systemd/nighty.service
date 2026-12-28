@@ -25,6 +25,13 @@ Restart=always
 RestartSec=5
 SuccessExitStatus=23
 RestartPreventExitStatus=23
+NoNewPrivileges=true
+UMask=0077
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target

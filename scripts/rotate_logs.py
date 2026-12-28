@@ -41,12 +41,13 @@ def rotate_log_file(log_path: Path, max_bytes: int = 10 * 1024 * 1024, max_backu
             except OSError:
                 pass
 
-    # Move primary log to .1
-    target = log_path.with_name(f"{log_path.name}.1")
+    # Move primary log to .1 (or just truncate if max_backups < 1)
     try:
-        if target.is_file():
-            target.unlink()
-        shutil.copyfile(log_path, target)
+        if max_backups >= 1:
+            target = log_path.with_name(f"{log_path.name}.1")
+            if target.is_file():
+                target.unlink()
+            shutil.copyfile(log_path, target)
         with open(log_path, "r+b") as fh:
             fh.truncate(0)
         return True

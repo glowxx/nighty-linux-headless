@@ -22,6 +22,7 @@ nighty_box64_binfmt_ready() {
 
 nighty_configure_wine_command() {
   local wine_bin="$1" arch="${2:-$(uname -m)}" box64_bin="" server_bin=""
+  wine_bin="$(command -v "$wine_bin" 2>/dev/null || printf '%s' "$wine_bin")"
   NIGHTY_WINE_COMMAND=("$wine_bin")
   NIGHTY_WINESERVER_COMMAND=()
   server_bin="${wine_bin%64}server"
