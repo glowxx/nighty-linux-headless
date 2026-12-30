@@ -53,7 +53,7 @@ You only need three things - **the installer handles the rest**:
 > The `scripts/install.sh` script checks what is already present and **installs only what is missing**:
 > - Base tools (curl/tar/xz/gnupg), **Python 3**, **Xvfb**, and **`uv`**.
 > - On **x86-64**: **Wine 11.5 or newer**. If your distro Wine is too old, it falls back to a self-contained static Wine 11.5 WoW64 build. Your system Wine is untouched.
-> - On **non-x86** (ARM): **Box64** plus a static x86-64 Wine build. Hardware is detected automatically.
+> - On **ARM64**: **Box64** plus a static x86-64 Wine build. Hardware is detected automatically.
 
 *Re-running the installer is completely safe: anything already set up is detected and skipped.*
 
@@ -268,7 +268,7 @@ If you ever encounter an issue or need help, share the files from your **`diagno
 - **Backend never opens 8090**: It only starts after a successful login. Open the bridge and complete the onboarding flow.
 - **Disk usage grows after repeated backend restarts**: Forced watchdog exits cannot remove Nighty's `_MEI*` extraction directory. `run.sh` now removes stale directories automatically. To clean manually, stop Nighty and run `bash scripts/cleanup_mei.sh`.
 - **On x86-64, the backend hangs at startup (no `[STUBWV]` logs)**: Your distro Wine may be too old. Current Nighty requires Wine 11.5 or newer; the installer falls back to a static Wine 11.5 WoW64 build. Re-run `bash scripts/install.sh`.
-- **On non-x86 hosts, Wine crashes with illegal-instruction**: You need a recent **Box64** built for your CPU.
+- **On ARM64 hosts, Wine crashes with illegal-instruction**: You need a recent **Box64** built for your CPU.
 - **The menu prints but typing `1`/`2` does nothing**: You backgrounded `run.sh` with `&`. Run it in the foreground, or use `bash scripts/run.sh once`.
 - **Backend keeps exiting / "Disconnected - Reconnecting"**: Make sure the headless DLL overrides are active (`run.sh` sets `WINEDLLOVERRIDES`).
 - **Bot is very slow / "application did not respond"**: On emulated hosts this is caused by Nighty's Rich-Presence task fetching lyrics from `lrclib.net` via blocking calls. `install.sh` blackholes `lrclib.net` in `/etc/hosts` so it fails instantly. On ARM, ensure `NIGHTY_BOX64_PROFILE=balanced`.

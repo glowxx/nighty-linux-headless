@@ -45,6 +45,8 @@ nighty_configure_wine_command() {
       [ -x "$server_bin" ] && NIGHTY_WINESERVER_COMMAND=("$box64_bin" "$server_bin")
       ;;
   esac
+  # A separate wineserver is optional when constructing the launch command.
+  return 0
 }
 
 nighty_stop_wineserver() {

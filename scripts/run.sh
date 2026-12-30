@@ -22,6 +22,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$HERE/scripts/env_file.sh"
 nighty_load_env_file "$HERE/.env"
 
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+  x86_64|amd64|aarch64|arm64) ;;
+  *)
+    case "${1:-}" in
+      -h|--help|help|diag|--diag) ;;
+      *) echo "[run] FATAL: Unsupported CPU architecture: ${HOST_ARCH:-unknown}. Expected x86-64 or ARM64." >&2
+         exit 1 ;;
+    esac ;;
+esac
+
 # ── defaults ─────────────────────────────────────────────────────────────────
 : "${NIGHTY_HOME:=$HOME/.local/share/nighty}"
 : "${WINEPREFIX:=$NIGHTY_HOME/prefix}"
@@ -81,9 +92,9 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree=d;mshtml=d;winemenubuilder.
 export PYTHONIOENCODING="${PYTHONIOENCODING:-utf-8}"
 
 # Architecture-aware tuning: Box64 knobs only matter when emulating x86-64.
-case "$(uname -m)" in
+case "$HOST_ARCH" in
   x86_64|amd64) ARCH_DESC="x86-64 (native Wine)" ;;
-  *) ARCH_DESC="$(uname -m) (Wine over Box64)"
+  *) ARCH_DESC="$HOST_ARCH (Wine over Box64)"
      export BOX64_NOBANNER="${BOX64_NOBANNER:-1}" BOX64_LOG="${BOX64_LOG:-0}"
      # Existing installations stay conservative by default. The balanced profile
      # removes most global barriers while config/box64-nighty.rc restores strict
@@ -1104,11 +1115,11 @@ run_stack() {
       return 1
     fi
   fi
-  nighty_configure_wine_command "$WINE_BIN" "$(uname -m)" || return 1
+  nighty_configure_wine_command "$WINE_BIN" "$HOST_ARCH" || return 1
   # The instance guard is held and Wine has not been launched yet, so all
   # matching PyInstaller extraction directories in this prefix are stale.
   cleanup_pyinstaller_temp "$(( $(_nighty_now_cs) + 1000 ))"
-  case "$(uname -m)" in
+  case "$HOST_ARCH" in
     x86_64|amd64) : ;;
     *) if ! run_fg_bounded 30 python3 "$HERE/scripts/preflight.py" libs --quiet; then
          run_fg_bounded 30 python3 "$HERE/scripts/preflight.py" libs || true
@@ -1118,7 +1129,7 @@ run_stack() {
   esac
 
   log "host architecture: $ARCH_DESC"
-  case "$(uname -m)" in
+  case "$HOST_ARCH" in
     x86_64|amd64) : ;;
     *)
       log "Box64 profile: $NIGHTY_BOX64_PROFILE (BIGBLOCK=$BOX64_DYNAREC_BIGBLOCK STRONGMEM=$BOX64_DYNAREC_STRONGMEM SAFEFLAGS=$BOX64_DYNAREC_SAFEFLAGS CALLRET=$BOX64_DYNAREC_CALLRET)"

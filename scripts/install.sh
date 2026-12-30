@@ -9,7 +9,7 @@
 #    • base tools (curl, tar, xz, gnupg)         • Python 3
 #    • Xvfb (virtual display)                     • uv (fetches matching Python)
 #    • x86-64:  Wine (native, from your distro - or a static build if it's <11.5)
-#    • non-x86: Box64  +  a static x86-64 Wine build (runs under Box64)
+#    • ARM64: Box64  +  a static x86-64 Wine build (runs under Box64)
 #
 #  You only need to bring your own licensed Nighty.exe (it is never shipped).
 #
@@ -82,7 +82,8 @@ printf '\n%snighty-linux-headless installer%s\n\n' "$B" "$N"
 ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64|amd64) IS_X86=1; info "Architecture: $ARCH - Nighty runs natively under Wine." ;;
-  *)            IS_X86=0; info "Architecture: $ARCH - Nighty runs under Wine on an x86-64 emulator (Box64)." ;;
+  aarch64|arm64) IS_X86=0; info "Architecture: $ARCH - Nighty runs under Wine on an x86-64 emulator (Box64)." ;;
+  *) die "Unsupported CPU architecture: ${ARCH:-unknown}. Expected x86-64 or ARM64." ;;
 esac
 
 if grep -azqE '^Raspberry Pi 5( |$)' /proc/device-tree/model 2>/dev/null &&
@@ -205,7 +206,7 @@ else
   need uv && ok "uv installed" || die "uv installed but not on PATH - open a new shell (or 'source ~/.bashrc') and re-run."
 fi
 
-# ── 4) Wine (+ Box64 on non-x86) ─────────────────────────────────────────────
+# ── 4) Wine (+ Box64 on ARM64) ─────────────────────────────────────────────
 . "$HERE/scripts/wine_command.sh"
 WINE_BIN_RESOLVED=""
 NIGHTY_HOME="${NIGHTY_HOME:-$HOME/.local/share/nighty}"
