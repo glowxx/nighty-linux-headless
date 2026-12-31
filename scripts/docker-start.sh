@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# nighty-linux-headless — docker start script
+# nighty-linux-headless - docker start script
 #
 #  Run this AFTER uploading your Nighty.exe to start the Docker container.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -13,13 +13,18 @@ print_step() { printf "%s▶ %s%s\n" "$Y" "$1" "$N"; }
 print_success() { printf "%s✔ %s%s\n" "$G" "$1" "$N"; }
 print_error() { printf "%s✖ %s%s\n" "$R" "$1" "$N"; }
 
-DIR="$(pwd)"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$DIR"
 
 print_header "DOCKER DEPLOYMENT PROCESS"
 
+if [ -d "Nighty.exe" ]; then
+  print_error "Nighty.exe is a directory (remove it with: rmdir Nighty.exe)"
+  exit 1
+fi
 if [ ! -f "Nighty.exe" ]; then
   # Auto-fix any capitalization errors (Linux is case-sensitive, Windows is not)
-  MISTAKEN_FILE=$(find . -maxdepth 1 -iname "nighty.exe" | head -n 1)
+  MISTAKEN_FILE=$(find . -maxdepth 1 -type f -iname "nighty.exe" | head -n 1)
   if [ -n "$MISTAKEN_FILE" ]; then
     mv "$MISTAKEN_FILE" Nighty.exe
   else
@@ -71,9 +76,9 @@ fi
 
 # Ensure the container user can read the secrets regardless of UID
 chmod 700 docker-secrets
-chmod 644 docker-secrets/* 2>/dev/null || true
-chown -R "$PUID:$PGID" data diagnostics 2>/dev/null || true
-chmod -R 775 diagnostics 2>/dev/null || true
+chown -R "$PUID:$PGID" docker-secrets data diagnostics 2>/dev/null || true
+chmod 600 docker-secrets/* 2>/dev/null || true
+chmod 700 diagnostics 2>/dev/null || true
 
 print_step "Stopping existing containers (if any)..."
 docker compose down 2>/dev/null || true

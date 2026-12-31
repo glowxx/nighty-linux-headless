@@ -25,6 +25,12 @@ Restart=always
 RestartSec=5
 SuccessExitStatus=23
 RestartPreventExitStatus=23
+# Hardening kept to options that cannot block Wine/Box64 startup. Stricter
+# namespace/seccomp directives (ProtectKernel*, ProtectControlGroups,
+# RestrictSUIDSGID, LockPersonality) are omitted until validated with Wine and
+# Box64 on ARM64.
+NoNewPrivileges=true
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

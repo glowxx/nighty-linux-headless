@@ -48,7 +48,7 @@ The stub:
 - Runs all API calls on a single dispatcher thread (real pywebview does the same), which is required so the bot's asyncio/aiohttp event loop is stable.
 
 > [!IMPORTANT]
-> This does **not** touch Nighty's licensing or its protected code — it only swaps the GUI layer. You still need a valid Nighty license and your own exe.
+> This does **not** touch Nighty's licensing or its protected code - it only swaps the GUI layer. You still need a valid Nighty license and your own exe.
 
 > [!NOTE]
 > The repack must use the executable's **embedded Python version** because `marshal` bytecode is version-specific. `install.sh` reads the PyInstaller cookie and obtains the matching interpreter via `uv` (3.8 for older builds, 3.14 for the current build).
@@ -59,17 +59,17 @@ Current Nighty also initializes PyQt6 before its WebView. The repacker preserves
 
 Run before every launch (and continuously, see below). It edits the files under `…/AppData/Roaming/Nighty Selfbot/` inside the Wine prefix:
 
-- **`data/notifications.json`** — every boolean under the `toast` and `sound` groups is set to `false` (a headless box should never raise popups or play sounds).
-- **`web_config.json`** — Web UI username/password/host/port from your `.env`.
-- **`nighty.config`** — `web = true`.
+- **`data/notifications.json`** - every boolean under the `toast` and `sound` groups is set to `false` (a headless box should never raise popups or play sounds).
+- **`web_config.json`** - Web UI username/password/host/port from your `.env`.
+- **`nighty.config`** - `web = true`.
 
 ### 3. Web UI Hard-Enforcement (`scripts/webui_guard.py`)
 
-A short loop that re-asserts `web = true` (and the credentials) every few seconds. If Nighty or the user disables the Web UI from the interface, it is forced back on within `ENFORCE_INTERVAL` seconds — the Web UI is the only usable interface on a headless box, so it must never stay off. Writes only on change.
+A short loop that re-asserts `web = true` (and the credentials) every few seconds. If Nighty or the user disables the Web UI from the interface, it is forced back on within `ENFORCE_INTERVAL` seconds - the Web UI is the only usable interface on a headless box, so it must never stay off. Writes only on change.
 
 ### 4. Orchestration & Persistence (`scripts/run.sh` + systemd)
 
-`run.sh` is the single entry point: it starts the virtual display, the config enforcement, the **LAN bridge**, and the **backend**, and keeps each alive. Run with no arguments it offers a menu — *run once* or *install autostart* — and for autostart it writes/enables a systemd unit (`nighty.service`) for you. Two layers of persistence:
+`run.sh` is the single entry point: it starts the virtual display, the config enforcement, the **LAN bridge**, and the **backend**, and keeps each alive. Run with no arguments it offers a menu - *run once* or *install autostart* - and for autostart it writes/enables a systemd unit (`nighty.service`) for you. Two layers of persistence:
 
 - **`run.sh`** wraps the backend (and the bridge) in `while true` loops: when Nighty exits (including a UI "restart" / "close"), it re-enforces config and relaunches; the bridge is likewise restarted if it ever dies.
 - **systemd** (`nighty.service`, `Restart=always`) supervises `run.sh --run` itself and brings the whole stack back after a crash or a reboot.
@@ -88,7 +88,7 @@ A thin reverse proxy. Once the native Web UI (`:8090`, loopback) is up, the brid
 Once onboarded, `_auto_resume` replays the sign-in + bot steps on each boot, so a reboot restores the panel with no human in the loop.
 
 > [!TIP]
-> The native UI uses **socket.io (WebSockets)** for live updates. The bridge detects the `Upgrade: websocket` request and switches that connection into a `select()`-based, full-duplex tunnel with `TCP_NODELAY` (Nagle off) and TCP keepalive. Disabling Nagle is what keeps the latency-sensitive engine.io upgrade probe flowing, so the panel stays connected instead of falling into a "Disconnected — Reconnecting…" loop.
+> The native UI uses **socket.io (WebSockets)** for live updates. The bridge detects the `Upgrade: websocket` request and switches that connection into a `select()`-based, full-duplex tunnel with `TCP_NODELAY` (Nagle off) and TCP keepalive. Disabling Nagle is what keeps the latency-sensitive engine.io upgrade probe flowing, so the panel stays connected instead of falling into a "Disconnected - Reconnecting…" loop.
 
 ---
 
@@ -99,7 +99,7 @@ When running via Docker (the recommended deployment method), the architecture ad
 1. **Unprivileged Container:** The image builds and runs entirely under a non-root user (`nighty`, UID `1000`). It avoids running Wine or Xvfb as root.
 2. **Dynamic Permission Mapping:** If the host user runs Docker with a different UID, the `docker-start.sh` script actively reads your host's UID/GID and passes it to `docker-compose` as `USER_ID` and `GROUP_ID`. The `Dockerfile` modifies the internal `nighty` user on-the-fly to match your host, completely eliminating volume permission conflicts.
 3. **Secret Injection:** Web UI credentials (`.env`) are never baked into the image. They are stored on the host in `docker-secrets/` with strict `644` permissions inside a `700` directory, and mapped into the container as read-only volumes. The orchestrator inside the container reads these safely.
-4. **Log Rotation:** The `json-file` driver settings in `docker-compose.yml` (`max-size`, `max-file: 1`) cap the container's **stdout/stderr** stream only. They do not bound the stack's logs, because `run.sh` redirects every component to real files under the bind-mounted `diagnostics/` directory rather than to the container's stdout. Those files are rotated by `scripts/rotate_logs.py` at each backend launch and by the guard on a `ROTATE_INTERVAL` timer, which copy-truncates in place so the `O_APPEND` writers keep their inode. Nighty's own `nighty.log` lives inside the Wine prefix and is mirrored into `diagnostics/`, never rewritten — the backend holds it open, so truncating it would corrupt the running process's log.
+4. **Log Rotation:** The `json-file` driver settings in `docker-compose.yml` (`max-size`, `max-file: 1`) cap the container's **stdout/stderr** stream only. They do not bound the stack's logs, because `run.sh` redirects every component to real files under the bind-mounted `diagnostics/` directory rather than to the container's stdout. Those files are rotated by `scripts/rotate_logs.py` at each backend launch and by the guard on a `ROTATE_INTERVAL` timer, which copy-truncates in place so the `O_APPEND` writers keep their inode. Nighty's own `nighty.log` lives inside the Wine prefix and is mirrored into `diagnostics/`, never rewritten - the backend holds it open, so truncating it would corrupt the running process's log.
 
 ---
 
@@ -118,15 +118,15 @@ To support non-x86 architectures (like ARM64 on Raspberry Pi), the wrapper injec
 
 Everything Nighty and this wrapper persist lives **outside the repository**, which is why deleting the project folder (or the systemd unit) does *not* reset Nighty: the next install points back at the same runtime directory and finds it already onboarded. To return to a truly clean state, use `scripts/uninstall.sh`.
 
-**Runtime root — `$NIGHTY_HOME`** (from `.env`; default `~/.local/share/nighty`):
+**Runtime root - `$NIGHTY_HOME`** (from `.env`; default `~/.local/share/nighty`):
 
 | Path | What it holds |
 |------|---------------|
-| `$NIGHTY_HOME/prefix/` | the **Wine prefix** (`WINEPREFIX`) — the Windows world Nighty runs in |
-| `$NIGHTY_HOME/wine/` | the static x86-64 Wine build (non-x86 hosts only) |
+| `$NIGHTY_HOME/prefix/` | the **Wine prefix** (`WINEPREFIX`) - the Windows world Nighty runs in |
+| `$NIGHTY_HOME/wine/` | the static x86-64 Wine build on bare-metal hosts (Docker images use the complete Wine baked at `/opt/wine`) |
 | `$NIGHTY_HOME/backend.log`, `bridge.log`, `guard.log`, `stub_webview.log` | logs |
 
-**Nighty's own config — inside the prefix**, at `$NIGHTY_HOME/prefix/drive_c/users/<user>/AppData/Roaming/Nighty Selfbot/`:
+**Nighty's own config - inside the prefix**, at `$NIGHTY_HOME/prefix/drive_c/users/<user>/AppData/Roaming/Nighty Selfbot/`:
 
 | File | What it holds |
 |------|---------------|
@@ -143,7 +143,7 @@ Everything Nighty and this wrapper persist lives **outside the repository**, whi
 | `<repo>/Nighty.exe`, `Nighty_stub.exe` | your binary and the repacked stub (never committed) |
 | `/etc/systemd/system/nighty.service` | the autostart unit (if you enabled autostart) |
 
-**Generic tooling installed by `install.sh` if missing** — *not* Nighty-specific, so the uninstaller leaves it alone by default: `uv` (`~/.local/bin/uv`, with the matching Python under `~/.local/share/uv` / `~/.cache/uv`), **Box64** (`/usr/bin/box64` + its apt repo files under `/etc/apt/`), and your distro's Wine packages.
+**Generic tooling installed by `install.sh` if missing** - *not* Nighty-specific, so the uninstaller leaves it alone by default: `uv` (`~/.local/bin/uv`, with the matching Python under `~/.local/share/uv` / `~/.cache/uv`), **Box64** (`/usr/bin/box64` + its apt repo files under `/etc/apt/`), and your distro's Wine packages.
 
 ---
 
@@ -151,7 +151,7 @@ Everything Nighty and this wrapper persist lives **outside the repository**, whi
 
 | Port / Endpoint | Bind | Purpose |
 |-----------------|------|---------|
-| `8088` (`/`) | LAN (0.0.0.0) | The bridge — open this in a browser for Web UI / onboarding. |
+| `8088` (`/`) | LAN (0.0.0.0) | The bridge - open this in a browser for Web UI / onboarding. |
 | `8088` (`/healthz` or `/ready`) | LAN (0.0.0.0) | JSON health check & readiness probe for Docker / monitoring tools. |
 | `8090` | loopback | Nighty's native Web UI (proxied by 8088). |
 | `8765` | loopback | Stub control server (onboarding only). |

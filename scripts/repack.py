@@ -46,7 +46,7 @@ def write_output(path, payload):
         os.fsync(fh.fileno())
     written = os.path.getsize(path)
     if written != len(payload):
-        sys.exit("ERROR: in-place write of %s is %d bytes, expected %d — %s kept for recovery."
+        sys.exit("ERROR: in-place write of %s is %d bytes, expected %d - %s kept for recovery."
                  % (path, written, len(payload), tmp_path))
     try:
         os.unlink(tmp_path)
@@ -346,10 +346,14 @@ def _start_ctl():
             if not isinstance(req, dict):
                 return self._send({"ok":False,"error":"bad json object"},400)
             idx=req.get("api",0); method=req.get("method"); args=req.get("args",[]) or []; kwargs=req.get("kwargs",{}) or {}
+            if not isinstance(method, str) or not method or method.startswith("_"):
+                return self._send({"ok":False,"error":"invalid method"},400)
             try:
                 obj=_JS_API[idx]; fn=getattr(obj, method)
-            except Exception as e:
-                return self._send({"ok":False,"error":"lookup %r"%(e,)},400)
+                if not callable(fn):
+                    return self._send({"ok":False,"error":"not callable"},400)
+            except Exception:
+                return self._send({"ok":False,"error":"method lookup failed"},400)
             if req.get("async"):
                 # Non-blocking HTTP must not mean a different asyncio owner thread.
                 # Reserve queue room for synchronous RPC so an async flood cannot
@@ -378,7 +382,8 @@ def _start_ctl():
             wait_s = max(0.1, min(wait_s, _RPC_WAIT))
             if done.wait(wait_s):
                 if 'exc' in box:
-                    return self._send({"ok":False,"error":repr(box['exc']),"tb":box.get('tb','')},500)
+                    _log("CTL rpc error:", repr(box['exc']), box.get('tb',''))
+                    return self._send({"ok":False,"error":type(box['exc']).__name__},500)
                 return self._send({"ok":True,"method":method,"result":box['result']})
             else:
                 return self._send({"ok":True,"running":True,"method":method,"note":"still running on main thread"})
@@ -490,16 +495,16 @@ def main():
     if not os.path.isfile(SRC):
         sys.exit("ERROR: source binary not found: %s (drop your Nighty.exe there)" % SRC)
     if os.path.abspath(OUT) == os.path.abspath(SRC):
-        sys.exit("ERROR: output path must differ from the source path (%s) — refusing to overwrite your licensed binary." % SRC)
+        sys.exit("ERROR: output path must differ from the source path (%s) - refusing to overwrite your licensed binary." % SRC)
     data = open(SRC, "rb").read()
     total = len(data)
     cmagic = b'MEI\014\013\012\013\016'
     ci = data.rfind(cmagic)
     if ci < 0:
-        sys.exit("ERROR: PyInstaller CArchive cookie not found — is this a Nighty one-file exe?")
+        sys.exit("ERROR: PyInstaller CArchive cookie not found - is this a Nighty one-file exe?")
     mg, lenpkg, tocpos, toclen, pyvers = struct.unpack("!8sIIII", data[ci:ci+24])
     pylib_field = data[ci+24:ci+24+64]
-    ps = total - lenpkg
+    ps = (ci + 88) - lenpkg
     toc = data[ps+tocpos:ps+tocpos+toclen]
     ENTRY = struct.Struct("!IIIIBc")
     entries = []
@@ -507,13 +512,13 @@ def main():
     while off < len(toc):
         elen, epos, dlen, ulen, cflag, tc = ENTRY.unpack_from(toc, off)
         if elen < ENTRY.size or off + elen > len(toc):
-            sys.exit("ERROR: corrupt CArchive TOC entry at offset %d (elen=%d) — is this a Nighty one-file exe?" % (off, elen))
+            sys.exit("ERROR: corrupt CArchive TOC entry at offset %d (elen=%d) - is this a Nighty one-file exe?" % (off, elen))
         name = toc[off+ENTRY.size:off+elen].rstrip(b'\0').decode('utf-8','replace')
         entries.append([name, tc, cflag, epos, dlen, ulen])
         off += elen
     pyz = next((e for e in entries if e[1] == b'z'), None)
     if pyz is None:
-        sys.exit("ERROR: no PYZ entry found in the CArchive — is this a Nighty one-file exe?")
+        sys.exit("ERROR: no PYZ entry found in the CArchive - is this a Nighty one-file exe?")
     expected = divmod(pyvers, 100 if pyvers >= 100 else 10)
     if sys.version_info[:2] != expected:
         sys.exit('ERROR: repack requires Python %d.%d to match the executable; got %d.%d.'
@@ -576,7 +581,7 @@ def main():
     out = data[:ps] + bytes(newpkg)
     missing = sorted(set(REPLACE_SRC) - {n for n, _, _ in replaced})
     if missing:
-        sys.exit("ERROR: no PYZ entry matched %s — refusing to write a stub that still needs a GUI." % missing)
+        sys.exit("ERROR: no PYZ entry matched %s - refusing to write a stub that still needs a GUI." % missing)
     how = write_output(OUT, out)
     print("wrote %s : %d bytes (orig %d, %s)" % (OUT, len(out), total, how))
 

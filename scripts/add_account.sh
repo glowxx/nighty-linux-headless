@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# add_account.sh — add another Discord account to a headless Nighty install.
+# add_account.sh - add another Discord account to a headless Nighty install.
 #
 # A headless box has no desktop window, so the "config window" is the Web UI.
 # This script puts the bridge into add-account mode: it re-serves the setup
 # wizard, retitled "Add account", even though the box is already onboarded. You
-# complete the SAME flow as the first run — License -> account token -> bot token
-# -> OAuth — in the browser. The bridge validates each step against Discord,
+# complete the SAME flow as the first run - License -> account token -> bot token
+# -> OAuth - in the browser. The bridge validates each step against Discord,
 # enforces the OAuth gate, writes the new login straight into nighty.config, then
 # restarts Nighty on the new account. Ctrl+C cancels and restores the panel.
 #
@@ -33,7 +33,8 @@ MARKER="$APPDATA/.add_account"
 CONFIG="$APPDATA/nighty.config"
 
 cleanup() { rm -f "$MARKER" 2>/dev/null || true; }
-trap 'echo; echo "[add-account] cancelled — the normal panel is restored."; cleanup; exit 130' INT TERM
+trap cleanup EXIT
+trap 'echo; echo "[add-account] cancelled - the normal panel is restored."; cleanup; exit 130' HUP INT TERM
 
 accounts() {
   python3 - "$CONFIG" <<'PY' 2>/dev/null || echo "?"
@@ -67,12 +68,12 @@ cat <<EOF
   the bot on Discord. Waiting for you to finish (Ctrl+C to cancel)…
 EOF
 
-# 3) Wait until the wizard provisions the account — the bridge clears the marker
+# 3) Wait until the wizard provisions the account - the bridge clears the marker
 #    on a successful /provision.
 while [ -f "$MARKER" ]; do sleep 3; done
 
 # 4) Confirm.
 echo
-echo "[add-account] Done — new account provisioned."
+echo "[add-account] Done - new account provisioned."
 echo "[add-account] Now: $(accounts)"
 echo "[add-account] Nighty is restarting on the new account (about 90 seconds)."

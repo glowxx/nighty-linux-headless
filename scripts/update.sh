@@ -54,7 +54,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
   # Fallback for users who uploaded via ZIP (no .git folder)
   info "Not a git repository. Fetching latest release via tarball..."
-  if ! curl -sL https://github.com/glowxx/nighty-linux-headless/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1; then
+  if ! curl -fsSL https://github.com/glowxx/nighty-linux-headless/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1; then
     warn "Failed to download updates. Check your network."
     exit 1
   fi
@@ -62,29 +62,53 @@ fi
 
 ok "Repository updated to latest version"
 
-# Determine deployment type
+# Determine deployment type. An installed Docker CLI whose daemon is down or
+# inaccessible must NOT fall through to the host installer; only a reachable
+# Docker with no 'nighty' container counts as a bare-metal deployment.
 is_docker=0
-if need docker && [ -f "$HERE/docker-compose.yml" ]; then
-  is_docker=1
+if need docker; then
+  docker_names="$(docker ps -a --format '{{.Names}}')"
+  docker_rc=$?
+  if [ "$docker_rc" -ne 0 ]; then
+    warn "Docker is installed but unavailable (daemon not running or permission denied)."
+    warn "Refusing to run the bare-metal installer. Fix Docker access and re-run this updater."
+    exit 1
+  fi
+  if printf '%s\n' "$docker_names" | grep -qx nighty; then
+    if [ ! -f "$HERE/docker-compose.yml" ]; then
+      warn "Docker container 'nighty' exists but docker-compose.yml is missing."
+      warn "Refusing to run the bare-metal installer. Restore docker-compose.yml and re-run."
+      exit 1
+    fi
+    is_docker=1
+  fi
 fi
 
 if [ "$is_docker" -eq 1 ]; then
-  info "Detected Docker deployment. Restarting container with new updates..."
-  if docker compose up -d && docker compose restart nighty; then
-    ok "Docker container successfully updated and restarted!"
-  else
-    warn "Failed to restart Docker container."
+  info "Detected Docker deployment. Rebuilding the image before replacing the container..."
+  if ! docker compose build; then
+    warn "Failed to build the Docker image - the existing container was left untouched."
+    exit 1
   fi
+  if ! docker compose up -d --force-recreate; then
+    warn "Failed to replace the Docker container with the rebuilt image."
+    exit 1
+  fi
+  ok "Docker image rebuilt and container replaced!"
 else
   info "Detected Bare Metal deployment. Re-running installer for new dependencies..."
-  bash scripts/install.sh
+  if ! bash scripts/install.sh; then
+    warn "install.sh failed - aborting restart."
+    exit 1
+  fi
   
   info "Restarting Nighty service..."
   if need systemctl && systemctl is-active --quiet nighty.service; then
     if ${SUDO:+$SUDO -n} systemctl restart nighty.service; then
       ok "nighty.service restarted!"
     else
-      warn "Failed to restart nighty.service. You may need to start it manually."
+      warn "Failed to restart nighty.service. Start it manually using 'bash scripts/run.sh'."
+      exit 1
     fi
   else
     warn "systemd service not active. Please restart Nighty manually using 'bash scripts/run.sh'."

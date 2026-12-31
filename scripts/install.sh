@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# nighty-linux-headless — installer
+# nighty-linux-headless - installer
 #
 #  Beginner-friendly: it CHECKS what is already present and installs ONLY what
 #  is missing, then repacks your Nighty.exe into a headless stub.
@@ -8,8 +8,8 @@
 #  What it sets up (only if missing):
 #    • base tools (curl, tar, xz, gnupg)         • Python 3
 #    • Xvfb (virtual display)                     • uv (fetches matching Python)
-#    • x86-64:  Wine (native, from your distro — or a static build if it's <11.5)
-#    • non-x86: Box64  +  a static x86-64 Wine build (runs under Box64)
+#    • x86-64:  Wine (native, from your distro - or a static build if it's <11.5)
+#    • ARM64: Box64  +  a static x86-64 Wine build (runs under Box64)
 #
 #  You only need to bring your own licensed Nighty.exe (it is never shipped).
 #
@@ -30,7 +30,7 @@ blackhole_route_present() {
 
 install_blackhole_route() {
   if ! command -v ip >/dev/null 2>&1; then
-    warn "iproute2 not found — cannot install the unreachable route for $RP_BLACKHOLE_IP."
+    warn "iproute2 not found - cannot install the unreachable route for $RP_BLACKHOLE_IP."
     warn "Without it a blackholed request leaves the host and hangs until timeout."
     return 1
   fi
@@ -39,7 +39,7 @@ install_blackhole_route() {
     return 1
   }
   if ! command -v systemctl >/dev/null 2>&1; then
-    warn "systemd not present — the unreachable route is active now but will not survive a reboot."
+    warn "systemd not present - the unreachable route is active now but will not survive a reboot."
     warn "Add this to your init system or network hooks:  ip route replace unreachable $RP_BLACKHOLE_IP"
     return 0
   fi
@@ -81,8 +81,9 @@ printf '\n%snighty-linux-headless installer%s\n\n' "$B" "$N"
 # ── architecture ─────────────────────────────────────────────────────────────
 ARCH="$(uname -m)"
 case "$ARCH" in
-  x86_64|amd64) IS_X86=1; info "Architecture: $ARCH — Nighty runs natively under Wine." ;;
-  *)            IS_X86=0; info "Architecture: $ARCH — Nighty runs under Wine on an x86-64 emulator (Box64)." ;;
+  x86_64|amd64) IS_X86=1; info "Architecture: $ARCH - Nighty runs natively under Wine." ;;
+  aarch64|arm64) IS_X86=0; info "Architecture: $ARCH - Nighty runs under Wine on an x86-64 emulator (Box64)." ;;
+  *) die "Unsupported CPU architecture: ${ARCH:-unknown}. Expected x86-64 or ARM64." ;;
 esac
 
 if grep -azqE '^Raspberry Pi 5( |$)' /proc/device-tree/model 2>/dev/null &&
@@ -96,6 +97,7 @@ fi
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
   if need sudo; then SUDO="sudo"
+  elif [ -f /.dockerenv ]; then : # running rootless inside Docker; system deps are baked into the image
   else die "Not running as root and 'sudo' is not installed. Re-run as root, or install sudo first."; fi
 fi
 
@@ -105,7 +107,7 @@ if   need apt-get; then PM=apt;    PM_UPDATE="$SUDO apt-get update";            
 elif need dnf;     then PM=dnf;    PM_UPDATE="$SUDO dnf -y makecache";                  PM_INSTALL="$SUDO dnf install -y"
 elif need pacman;  then PM=pacman; PM_UPDATE="$SUDO pacman -Sy --noconfirm";            PM_INSTALL="$SUDO pacman -S --noconfirm --needed"
 elif need zypper;  then PM=zypper; PM_UPDATE="$SUDO zypper --non-interactive refresh";  PM_INSTALL="$SUDO zypper --non-interactive install"
-else warn "No supported package manager found (apt/dnf/pacman/zypper)."; warn "Missing packages can't be auto-installed — see README and install them manually."; fi
+else warn "No supported package manager found (apt/dnf/pacman/zypper)."; warn "Missing packages can't be auto-installed - see README and install them manually."; fi
 
 _PM_UPDATED=0
 pm_refresh() { [ "$_PM_UPDATED" = 1 ] && return 0; [ -n "$PM_UPDATE" ] && { info "Refreshing package lists…"; $PM_UPDATE >/dev/null 2>&1 || true; }; _PM_UPDATED=1; }
@@ -174,7 +176,7 @@ set_kv() { # <file> <key> <value>
 # ── 0) .env (create from example, then load so we honour existing settings) ──
 if [ ! -f .env ]; then
   cp .env.example .env
-  add "created .env — set your Web UI username/password in it before launching!"
+  add "created .env - set your Web UI username/password in it before launching!"
 else
   ok ".env already exists (keeping your settings)"
 fi
@@ -197,14 +199,15 @@ ensure Xvfb    xvfb    "Xvfb (virtual display)"
 if need uv; then
   ok "uv present"
 else
-  add "uv missing — installing the official build"
+  add "uv missing - installing the official build"
   if need curl; then curl -LsSf https://astral.sh/uv/install.sh | sh
   else wget -qO- https://astral.sh/uv/install.sh | sh; fi
   export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-  need uv && ok "uv installed" || die "uv installed but not on PATH — open a new shell (or 'source ~/.bashrc') and re-run."
+  need uv && ok "uv installed" || die "uv installed but not on PATH - open a new shell (or 'source ~/.bashrc') and re-run."
 fi
 
-# ── 4) Wine (+ Box64 on non-x86) ─────────────────────────────────────────────
+# ── 4) Wine (+ Box64 on ARM64) ─────────────────────────────────────────────
+. "$HERE/scripts/wine_command.sh"
 WINE_BIN_RESOLVED=""
 NIGHTY_HOME="${NIGHTY_HOME:-$HOME/.local/share/nighty}"
 
@@ -219,7 +222,7 @@ ensure_runtime_home() {
     [ -w "$NIGHTY_HOME" ] && { ok "Runtime dir: $NIGHTY_HOME (created with sudo)"; return; }
   fi
   local fb="$HOME/.local/share/nighty"
-  warn "NIGHTY_HOME '$NIGHTY_HOME' is not writable — using $fb instead."
+  warn "NIGHTY_HOME '$NIGHTY_HOME' is not writable - using $fb instead."
   NIGHTY_HOME="$fb"
   mkdir -p "$NIGHTY_HOME" || die "Could not create a runtime directory at $NIGHTY_HOME."
   ok "Runtime dir: $NIGHTY_HOME"
@@ -235,11 +238,11 @@ wine_major() { # <wine-binary>
 
 ensure_wine_x86() {
   # x86-64 normally runs Nighty under the distro's own Wine. BUT older Wine
-  # HANGS Nighty during early startup — before the webview stub is even imported,
+  # HANGS Nighty during early startup - before the webview stub is even imported,
   # with no error, just a low-CPU stall (Ubuntu 22.04/24.04 ship Wine 6–9). Wine
   # Current Qt also requires ICU support from Wine >=11.5. If Wine is too
   # old (or absent) fall back to the same self-contained static build used on ARM
-  # — which here runs natively, no Box64. The system Wine is left untouched.
+  # - which here runs natively, no Box64. The system Wine is left untouched.
   if ! need wine64 && ! need wine; then add "Wine missing"; pm_install wine; fi
   local bin ver
   bin="$(command -v wine64 || command -v wine || true)"
@@ -253,7 +256,7 @@ ensure_wine_x86() {
       ok "Wine present and new enough (v$ver): $bin"
       WINE_BIN_RESOLVED="$bin"; return
     fi
-    warn "Distro Wine is $version — current Nighty requires Wine >=11.5."
+    warn "Distro Wine is $version - current Nighty requires Wine >=11.5."
   else
     warn "Distro Wine is not available from your package manager."
   fi
@@ -294,7 +297,7 @@ install_box64_source() {
   warn "Falling back to building Box64 from source (this takes a few minutes)…"
   ensure git git "git"
   [ -n "$PM" ] && { pm_refresh; $PM_INSTALL build-essential cmake >/dev/null 2>&1 || $PM_INSTALL gcc make cmake >/dev/null 2>&1 || true; }
-  need cmake || die "Box64 source build needs cmake — install it and re-run."
+  need cmake || die "Box64 source build needs cmake - install it and re-run."
   local tmp; tmp="$(mktemp -d)"
   git clone --depth 1 https://github.com/ptitSeb/box64 "$tmp/box64" || { rm -rf "$tmp"; return 1; }
   ( cd "$tmp/box64" && mkdir -p build && cd build \
@@ -329,7 +332,7 @@ ensure_wine_static_x86() {
   if [ -n "$WINE_BIN_RESOLVED" ] && [ -f "$wdir/lib/wine/x86_64-windows/icuuc.dll" ]; then
     ok "static x86-64 Wine with ICU support present ($wdir)"; return
   fi
-  add "static x86-64 Wine missing — downloading Wine $ver"
+  add "static x86-64 Wine missing - downloading Wine $ver"
   local url="https://github.com/Kron4ek/Wine-Builds/releases/download/${ver}/wine-${ver}-amd64-wow64.tar.xz"
   local tgz="$NIGHTY_HOME/.wine-dl.tar.xz"
   info "Fetching $url"
@@ -348,7 +351,23 @@ ensure_wine_static_x86() {
   ok "static x86-64 Wine ready ($wdir)"
 }
 
-if [ "$IS_X86" = 1 ]; then
+# The Docker image bakes a complete static Wine at /opt/wine. Inside a container
+# use it instead of downloading Wine again or picking an old volume copy; any
+# stale WINE_BIN loaded from .env is ignored here and rewritten in step 5.
+# Bare-metal installs never see /.dockerenv and keep the original resolution.
+WINE_IMAGE_BIN="$(nighty_container_wine_launcher /.dockerenv /opt/wine || true)"
+if [ -n "$WINE_IMAGE_BIN" ]; then
+  if [ "$IS_X86" != 1 ]; then ensure_box64; fi
+  if [ -n "${WINE_BIN:-}" ] && [ "$WINE_BIN" != "$WINE_IMAGE_BIN" ]; then
+    info "Ignoring WINE_BIN from environment/.env ($WINE_BIN); using image Wine"
+  fi
+  if [ -e "$NIGHTY_HOME/wine" ]; then
+    info "Legacy volume Wine at $NIGHTY_HOME/wine is ignored; image Wine is used"
+  fi
+  WINE_BIN_RESOLVED="$WINE_IMAGE_BIN"
+  export WINE_BIN="$WINE_BIN_RESOLVED"
+  ok "using static Wine baked into the container image ($WINE_BIN_RESOLVED)"
+elif [ "$IS_X86" = 1 ]; then
   ensure_wine_x86
 else
   ensure_box64
@@ -368,11 +387,11 @@ OUT="${NIGHTY_STUB:-$HERE/Nighty_stub.exe}"
 case "$SRC" in /*) : ;; ./*) SRC="$HERE/${SRC#./}" ;; esac
 case "$OUT" in /*) : ;; ./*) OUT="$HERE/${OUT#./}" ;; esac
 if [ ! -f "$SRC" ]; then
-  printf '\n%sAlmost there — one manual step:%s\n' "$B" "$N"
+  printf '\n%sAlmost there - one manual step:%s\n' "$B" "$N"
   printf '  Copy YOUR licensed Nighty.exe into this folder, then re-run this installer:\n\n'
   printf '    cp /path/to/Nighty.exe %q\n'  "$SRC"
   printf '    bash scripts/install.sh\n\n'
-  printf '  (Nighty.exe is never bundled or redistributed — bring your own copy.)\n'
+  printf '  (Nighty.exe is never bundled or redistributed - bring your own copy.)\n'
   die "Nighty.exe not found at: $SRC"
 fi
 if [ "$IS_X86" = 1 ]; then
@@ -402,7 +421,7 @@ ok "Repack done: $OUT"
 # Nighty's Rich-Presence task (rpcUpdater) makes *blocking* HTTP calls on the
 # bot's asyncio event loop: song lyrics from lrclib.net and now-playing lookups
 # from api.spotify.com. Under emulation each call can take many seconds and
-# freezes the WHOLE bot — the gateway heartbeat times out and slash commands fail
+# freezes the WHOLE bot - the gateway heartbeat times out and slash commands fail
 # with "the application did not respond". Both are pointless on a headless box, so
 # we point them at a dead address; the calls then fail instantly instead of
 # hanging. (Kept under the historical BLOCK_LRCLIB switch for compatibility.)
@@ -446,7 +465,7 @@ else
   if [ "$hosts_failed" -eq 0 ] && [ "$hosts_verified" -eq 1 ]; then
     ok "lrclib.net + api.spotify.com blackholed to $RP_BLACKHOLE_IP in /etc/hosts"
   else
-    warn "could not fully update /etc/hosts — add the missing lines manually (needs root):"
+    warn "could not fully update /etc/hosts - add the missing lines manually (needs root):"
     for host in "${RP_BLACKHOLE_HOSTS[@]}"; do
       warn "    $RP_BLACKHOLE_IP $host"
     done

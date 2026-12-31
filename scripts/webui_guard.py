@@ -3,7 +3,7 @@
 Web UI hard-enforcement loop.
 
 The native desktop GUI cannot render on a headless box, so the Web UI is the
-ONLY usable interface. If Nighty — or the user via the interface — disables the
+ONLY usable interface. If Nighty - or the user via the interface - disables the
 Web UI, this guard re-asserts it within a few seconds:
 
   • nighty.config  -> web = true
@@ -29,13 +29,19 @@ import enforce_config as ec  # same directory
 
 def main():
     if os.environ.get("ENFORCE_WEBUI", "1") != "1":
-        print("[guard] ENFORCE_WEBUI disabled — guard not running.")
+        print("[guard] ENFORCE_WEBUI disabled - guard not running.")
         return
-    interval = float(os.environ.get("ENFORCE_INTERVAL", "5"))
+    def _ef(name, default):
+        try:
+            v = float(os.environ.get(name, str(default)) or str(default))
+            return v if v > 0 else float(default)
+        except ValueError:
+            return float(default)
+    interval = _ef("ENFORCE_INTERVAL", 5)
     # The in-memory RP crash-guard (stop_unsafe_running_profile) polls Nighty's live
     # profile state through the stub, which DISPATCHES ONTO NIGHTY'S MAIN THREAD.
     # On an emulated backend (Box64) doing that every few seconds steals CPU from
-    # the bot's asyncio loop and shows up as gateway "heartbeat blocked" warnings —
+    # the bot's asyncio loop and shows up as gateway "heartbeat blocked" warnings -
     # which make the bot miss Discord's 3s interaction ACK window ("the application
     # did not respond"). The cheap, local on-disk guard (enforce_safe_presence)
     # already forces run_at_startup=False for RPC presets EVERY cycle, so they never
@@ -43,13 +49,13 @@ def main():
     # on by hand and does not need per-cycle granularity. So we keep the local
     # enforcement fast (interval) but poll the stub far less often (rp_interval),
     # cutting main-thread contention ~6x with no loss of auto-start protection.
-    rp_interval = float(os.environ.get("RP_GUARD_INTERVAL", "30"))
-    rotate_interval = float(os.environ.get("ROTATE_INTERVAL", "900"))
+    rp_interval = _ef("RP_GUARD_INTERVAL", 30)
+    rotate_interval = _ef("ROTATE_INTERVAL", 900)
     print(f"[guard] Web UI hard-enforcement active (every {interval}s; "
           f"RP in-memory guard every {rp_interval}s; "
           f"log rotation every {rotate_interval}s)")
     last_rp = 0.0
-    last_rotate = time.time()
+    last_rotate = time.monotonic()
     last_err_t = 0.0
     suppressed_err = 0
     while True:
@@ -62,7 +68,7 @@ def main():
             # Stop an RPC preset already running in memory (no-op for safe profiles).
             # Throttled: this is the only stub call in the loop, so it is the part
             # that contends with the bot's event loop under emulation.
-            now = time.time()
+            now = time.monotonic()
             if now - last_rp >= rp_interval:
                 ec.stop_unsafe_running_profile()
                 last_rp = now

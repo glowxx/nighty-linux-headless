@@ -22,6 +22,7 @@ nighty_box64_binfmt_ready() {
 
 nighty_configure_wine_command() {
   local wine_bin="$1" arch="${2:-$(uname -m)}" box64_bin="" server_bin=""
+  wine_bin="$(command -v "$wine_bin" 2>/dev/null || printf '%s' "$wine_bin")"
   NIGHTY_WINE_COMMAND=("$wine_bin")
   NIGHTY_WINESERVER_COMMAND=()
   server_bin="${wine_bin%64}server"
@@ -44,6 +45,8 @@ nighty_configure_wine_command() {
       [ -x "$server_bin" ] && NIGHTY_WINESERVER_COMMAND=("$box64_bin" "$server_bin")
       ;;
   esac
+  # A separate wineserver is optional when constructing the launch command.
+  return 0
 }
 
 nighty_stop_wineserver() {
@@ -52,4 +55,28 @@ nighty_stop_wineserver() {
   elif command -v wineserver >/dev/null 2>&1; then
     wineserver -k 2>/dev/null || true
   fi
+}
+
+# Print the launcher of a complete static Wine tree (launcher + ICU DLL), or
+# return 1 when the directory is absent/incomplete.
+nighty_static_wine_launcher() {
+  local dir="$1"
+  [ -f "$dir/lib/wine/x86_64-windows/icuuc.dll" ] || return 1
+  if [ -x "$dir/bin/wine64" ]; then
+    printf '%s' "$dir/bin/wine64"
+  elif [ -x "$dir/bin/wine" ]; then
+    printf '%s' "$dir/bin/wine"
+  else
+    return 1
+  fi
+}
+
+# Inside a container, prefer the complete Wine tree baked into the image over
+# a stale WINE_BIN from .env or an old $NIGHTY_HOME/wine volume. Outside a
+# container (marker file absent) return 1 so bare-metal installs keep their
+# existing distro/static Wine resolution.
+nighty_container_wine_launcher() {
+  local marker="$1" image_dir="$2"
+  [ -f "$marker" ] || return 1
+  nighty_static_wine_launcher "$image_dir"
 }

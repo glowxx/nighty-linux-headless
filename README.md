@@ -1,11 +1,11 @@
 # nighty-linux-headless
 
-**Run Nighty headless on Linux and access its built-in Web UI effortlessly over your LAN** — even without a desktop environment! 
+**Run Nighty headless on Linux and access its built-in Web UI effortlessly over your LAN** - even without a desktop environment! 
 
 It repackages Nighty to run on Linux servers. On **x86-64**, Nighty runs under Wine, which translates its Windows API calls into native POSIX ones. On **ARM64** (like Raspberry Pi), it additionally runs through an x86-64 emulator (Box64) under Wine. 
 
 > [!WARNING]
-> **Disclaimer:** This is an unofficial, community interop/automation tool. It is **not** affiliated with or endorsed by Nighty. It does **not** include, redistribute, crack, or unlicense Nighty — you must supply your own legally obtained copy and valid license. Nighty is a Discord **selfbot**; automating a user account can violate Discord's Terms of Service. Use it only with your own account, on your own hardware, at your own risk.
+> **Disclaimer:** This is an unofficial, community interop/automation tool. It is **not** affiliated with or endorsed by Nighty. It does **not** include, redistribute, crack, or unlicense Nighty - you must supply your own legally obtained copy and valid license. Nighty is a Discord **selfbot**; automating a user account can violate Discord's Terms of Service. Use it only with your own account, on your own hardware, at your own risk.
 
 ---
 
@@ -43,7 +43,7 @@ graph LR
 
 ## Requirements
 
-You only need three things — **the installer handles the rest**:
+You only need three things - **the installer handles the rest**:
 
 1. Any **Linux** host with **`sudo`** access and an **internet connection**.
 2. Your own **`Nighty.exe`** and a valid Nighty license.
@@ -53,7 +53,7 @@ You only need three things — **the installer handles the rest**:
 > The `scripts/install.sh` script checks what is already present and **installs only what is missing**:
 > - Base tools (curl/tar/xz/gnupg), **Python 3**, **Xvfb**, and **`uv`**.
 > - On **x86-64**: **Wine 11.5 or newer**. If your distro Wine is too old, it falls back to a self-contained static Wine 11.5 WoW64 build. Your system Wine is untouched.
-> - On **non-x86** (ARM): **Box64** plus a static x86-64 Wine build. Hardware is detected automatically.
+> - On **ARM64**: **Box64** plus a static x86-64 Wine build. Hardware is detected automatically.
 
 *Re-running the installer is completely safe: anything already set up is detected and skipped.*
 
@@ -208,7 +208,7 @@ Select the **Reset configuration** option matching your deployment method to saf
 
 - Only the **bridge (8088)** is meant to be LAN-reachable.
 - The bridge does not store tokens; it securely forwards them to the local backend.
-- The LAN bridge has no transport encryption — run it only on a trusted LAN, or put it behind a VPN for remote access.
+- The LAN bridge has no transport encryption - run it only on a trusted LAN, or put it behind a VPN for remote access.
 - Your `.env` (credentials) and Wine prefix (tokens) are git-ignored. Never commit them!
 
 ---
@@ -218,11 +218,11 @@ Select the **Reset configuration** option matching your deployment method to saf
 ### 📂 Easy Diagnostics & Log Sharing
 
 All diagnostic logs and auto-generated system summaries are collected in the **`diagnostics/`** directory in the project root. The wrapper's own logs are rotated at 10 MB (keeping `.1`–`.3` backups); Nighty's `nighty.log` is mirrored here but never rewritten in place, because the backend holds it open:
-- **`system_info.txt`** — Complete sanitized environment, memory, disk, network, and crash signature report.
-- **`backend.log`** — Wine, emulator, and backend execution stream.
-- **`nighty.log`** — Nighty bot internal Discord engine and command logs.
-- **`bridge.log`** — Web UI bridge & proxy log.
-- **`guard.log` & `xvfb.log`** — Configuration guard and virtual display logs.
+- **`system_info.txt`** - Complete sanitized environment, memory, disk, network, and crash signature report.
+- **`backend.log`** - Wine, emulator, and backend execution stream.
+- **`nighty.log`** - Nighty bot internal Discord engine and command logs.
+- **`bridge.log`** - Web UI bridge & proxy log.
+- **`guard.log` & `xvfb.log`** - Configuration guard and virtual display logs.
 
 If you ever encounter an issue or need help, share the files from your **`diagnostics/`** folder.
 
@@ -268,7 +268,7 @@ If you ever encounter an issue or need help, share the files from your **`diagno
 - **Backend never opens 8090**: It only starts after a successful login. Open the bridge and complete the onboarding flow.
 - **Disk usage grows after repeated backend restarts**: Forced watchdog exits cannot remove Nighty's `_MEI*` extraction directory. `run.sh` now removes stale directories automatically. To clean manually, stop Nighty and run `bash scripts/cleanup_mei.sh`.
 - **On x86-64, the backend hangs at startup (no `[STUBWV]` logs)**: Your distro Wine may be too old. Current Nighty requires Wine 11.5 or newer; the installer falls back to a static Wine 11.5 WoW64 build. Re-run `bash scripts/install.sh`.
-- **On non-x86 hosts, Wine crashes with illegal-instruction**: You need a recent **Box64** built for your CPU.
+- **On ARM64 hosts, Wine crashes with illegal-instruction**: You need a recent **Box64** built for your CPU.
 - **The menu prints but typing `1`/`2` does nothing**: You backgrounded `run.sh` with `&`. Run it in the foreground, or use `bash scripts/run.sh once`.
 - **Backend keeps exiting / "Disconnected - Reconnecting"**: Make sure the headless DLL overrides are active (`run.sh` sets `WINEDLLOVERRIDES`).
 - **Bot is very slow / "application did not respond"**: On emulated hosts this is caused by Nighty's Rich-Presence task fetching lyrics from `lrclib.net` via blocking calls. `install.sh` blackholes `lrclib.net` in `/etc/hosts` so it fails instantly. On ARM, ensure `NIGHTY_BOX64_PROFILE=balanced`.
@@ -281,7 +281,7 @@ If you ever encounter an issue or need help, share the files from your **`diagno
 
 ## Support
 
-If this project saved you some time, a tip is hugely appreciated — thank you! 
+If this project saved you some time, a tip is hugely appreciated - thank you! 
 
 - **Ko-fi:** https://ko-fi.com/glowxx
 - **Litecoin (LTC):** `ltc1qz76tezwulr25xmv8xzzu7wgs9rkjl20mlplgew`

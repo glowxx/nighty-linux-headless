@@ -25,6 +25,7 @@ nighty_load_env_file() {
     key="${key%"${key##*[![:space:]]}"}"
     case "$key" in
       ''|*[!A-Za-z0-9_]*) continue ;;
+      LD_*|PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|BASH_ENV|ENV|IFS|SHELLOPTS|PS4|CDPATH) continue ;;
     esac
 
     value="${value#"${value%%[![:space:]]*}"}"
